@@ -21,7 +21,6 @@
     safe = [],
     day,
     toxicIndexMap = new Map(),
-    toxicDrugMap = new Map(),
     uniq_id = [],
     firstDate,
     lastDate,
@@ -30,6 +29,7 @@
     ICI_lasting_end,
     drug_exposure_date_end;
   let drug_dose = [];
+  let hepato_flag = [];
 
   const ICI = ["Atezolizumab", "Nivolumab", "Pembrolizumab", "Ipilimumab"];
 
@@ -58,6 +58,7 @@
       day_num = Array.from(new Set(days));
       drug_concept_id = data.map(row => row.drug_concept_id || 0);
       drug_dose = data.map(row => row.drug_name_dose || '');
+      hepato_flag = data.map(row => row.hepato_flag || 0);
       uniq_id = Array.from(new Set(drug_concept_id));
       drug_name = data.map(row => row.drug_name || '');
       ICI_lasting = data.map(row => row.ICI_lasting || 0);
@@ -71,39 +72,51 @@
       lastDate = new Date(Math.max(new Date(ICI_lasting_end), new Date(drug_exposure_date_end)));
       day = Math.ceil((lastDate - firstDate) / (1000 * 60 * 60 * 24)) + 1;
 
-      const masterList = await fetchMasterList();
-      return { data, masterList };
+      return { data };
     }
     return null;
   }
 
-  async function fetchMasterList() {
-    const response = await fetch('/Rxnorm_without_blank.json');
-    const jsonData = await response.json();
-    return jsonData;
-  }
+  // hepato_flag 기반으로 독성(toxic) 및 안전(safe) 약물 분류
+  function classifyDrugs() {
+    const toxicNameSet = new Set();
+    const safeNameSet = new Set();
+    const toxicIdSet = new Set();
+    const safeIdSet = new Set();
 
-  function processData(data, masterList) {
-    return new Promise((resolve) => {
-      const worker = new Worker('/worker.js');
-      worker.postMessage({ data: uniq_id, toxicList: masterList });
-      worker.onmessage = function(e) {
-        const { toxic_ingredients: toxic_drug, toxic_id: toxicID, safe_id: safeID, toxicIndexMap: toxicmap, toxicDrugNameMap: toxicdrugmap } = e.data;
-        toxic = toxic_drug;
-        toxic_id = toxicID;
-        toxicIndexMap = toxicmap;
-        toxicDrugMap = toxicdrugmap;
-        safe = safeID.map(safeDrug => {
-          const index = drug_concept_id.indexOf(safeDrug);
-          return drug_name[index];
-        });
-        safe = [...new Set(safe.filter(drug => drug !== ""))];
-        safe = safe.map(drug => drug.toLowerCase());
-        safe_id = [...new Set(safeID.filter(drug => drug !== "0"))];
-        
-        resolve();
-      };
-    });
+    for (let i = 0; i < drug_concept_id.length; i++) {
+      const drugName = (drug_name[i] || '').toLowerCase();
+      const drugId = drug_concept_id[i] || 0;
+      if (!drugName) continue;
+
+      const isICI = ICI.some(ici => ici.toLowerCase() === drugName);
+      if (isICI) continue;
+
+      if (String(hepato_flag[i]) === '1') {
+        toxicNameSet.add(drugName);
+        toxicIdSet.add(drugId);
+      } else {
+        safeNameSet.add(drugName);
+        safeIdSet.add(drugId);
+      }
+    }
+
+    toxic = Array.from(toxicNameSet);
+    toxic_id = Array.from(toxicIdSet);
+    safe = Array.from(safeNameSet);
+    safe_id = Array.from(safeIdSet).filter(id => id !== "0" && id !== 0);
+
+    // Build toxicIndexMap: drug_concept_id -> index in toxic array
+    toxicIndexMap = new Map();
+    for (let i = 0; i < drug_concept_id.length; i++) {
+      if (String(hepato_flag[i]) === '1') {
+        const drugName = (drug_name[i] || '').toLowerCase();
+        const idx = toxic.indexOf(drugName);
+        if (idx >= 0) {
+          toxicIndexMap.set(drug_concept_id[i] || 0, idx);
+        }
+      }
+    }
   }
 
 
@@ -261,26 +274,33 @@
 
 
       function colorBoxes() {
-        const toxicBoxes = [];
         const safeBoxesMap = new Map();
 
         // 비율 차트 먼저 그리기
         drawRatioChart();
 
         // 독성 박스
+        const toxicBoxesMap = new Map();
         for (let i = 0; i < drug_concept_id.length; i++) {
           const drug_id = drug_concept_id[i];
           const toxicIndex = toxicIndexMap.get(drug_id);
           const dateIndex = days[i];
+          const drugDose = drug_dose[i] || "Unknown dose";
 
           if (toxic_id.includes(drug_id)) {
             const x = dynamicMarginRight + (dateIndex - 1) * (boxWidth + spacingX);
             const y = toxic_start + toxicIndex * (boxHeight + spacingY);
             ctx.fillStyle = "#1E88E5";
             ctx.fillRect(x, y, boxWidth, boxHeight);
-            toxicBoxes.push({ x, y, width: boxWidth, height: boxHeight, drug_id });
+
+            const key = `${drug_id}-${dateIndex}`;
+            if (!toxicBoxesMap.has(key)) {
+              toxicBoxesMap.set(key, { x, y, width: boxWidth, height: boxHeight, drug_id, dateIndex, doses: [] });
+            }
+            toxicBoxesMap.get(key).doses.push(drugDose);
           }
         }
+        const toxicBoxes = Array.from(toxicBoxesMap.values());
 
         // 안전 박스
         for (let i = 0; i < drug_concept_id.length; i++) {
@@ -380,23 +400,21 @@
               mouseY >= box.y &&
               mouseY <= box.y + box.height
             ) {
-              const drugName = toxicDrugMap.get(box.drug_id);
-              if (drugName) {
-                tooltipContent = drugName;
-                tooltipVisible = true;
-                virtualRef = {
-                  getBoundingClientRect: () => ({
-                    width: 0,
-                    height: 0,
-                    top: e.clientY,
-                    right: e.clientX,
-                    bottom: e.clientY,
-                    left: e.clientX,
-                  }),
-                };
-                popperRef(virtualRef); // 가상 참조 요소 설정
-                break;
-              }
+              const dosesString = box.doses.join(", ");
+              tooltipContent = dosesString;
+              tooltipVisible = true;
+              virtualRef = {
+                getBoundingClientRect: () => ({
+                  width: 0,
+                  height: 0,
+                  top: e.clientY,
+                  right: e.clientX,
+                  bottom: e.clientY,
+                  left: e.clientX,
+                }),
+              };
+              popperRef(virtualRef);
+              break;
             }
           }
 
@@ -474,9 +492,9 @@
   $: {
     if (selectedPatient && patientData) {
       isDataInitialized = false;
-      initializeData().then(async result => {
+      initializeData().then(result => {
         if (result) {
-          await processData(result.data, result.masterList);
+          classifyDrugs();
           isDataInitialized = true;
         }
       });

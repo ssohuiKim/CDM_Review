@@ -104,64 +104,72 @@
       toxicNum = Array(totalDays).fill(0);
       safeNum = Array(totalDays).fill(0);
       
-      const masterList = await fetchMasterList();
-      return { data, masterList };
+      return { data };
     }
     return null;
   }
 
-  // 마스터 리스트 (JSON 파일) 불러오기
-  async function fetchMasterList() {
-    const response = await fetch('/Rxnorm_without_blank.json');
-    return await response.json();
-  }
+  // hepato_flag 기반으로 독성(toxic) 및 안전(safe) 약물 분류
+  function classifyDrugs(data) {
+    const toxicNameSet = new Set();
+    const safeNameSet = new Set();
+    const toxicIdSet = new Set();
+    const safeIdSet = new Set();
 
-  // Worker를 이용해 독성(toxic) 및 안전(safe) 약물 데이터를 처리
-  function processData(data, masterList) {
-    return new Promise((resolve) => {
-      const worker = new Worker('/worker.js');
-      worker.postMessage({ data: uniqDrugIds, toxicList: masterList });
-      worker.onmessage = function(e) {
-          const { toxic_ingredients, toxic_id: toxicID, safe_id: safeID, toxicIndexMap: toxicmap } = e.data;
-          toxic = toxic_ingredients;
-          toxicIds = toxicID;
-          toxicIndexMap = toxicmap;
+    data.forEach(row => {
+      const drugName = (row.drug_name || '').toLowerCase();
+      const drugId = row.drug_concept_id || 0;
+      if (!drugName) return;
 
-          // safe 약물 이름 추출 (소문자 변환 후 중복 제거)
-          safeDrugs = safeID
-            .map(id => {
-              const index = drugConceptIds.indexOf(id);
-              return index >= 0 ? drugNames[index] : '';
-            })
-            .filter(drug => drug !== "")
-            .map(drug => drug.toLowerCase());
-          safeDrugs = Array.from(new Set(safeDrugs));
-          safeDrugIds = Array.from(new Set(safeID.filter(id => id !== "0")));
+      const isICI = ICI_LIST.some(ici => ici.toLowerCase() === drugName);
+      if (isICI) return;
 
-          // Build drug_concept_id -> ingredient name mapping
-          const toxicIdToIngredientMap = {};
-          for (const [id, index] of toxicmap) {
-              toxicIdToIngredientMap[String(id)] = toxic_ingredients[index];
-          }
-
-          // Update shared store for survey.svelte to use
-          drugClassification.set({
-              toxic: toxic,
-              toxicIds: toxicIds,
-              safe: safeDrugs,
-              safeIds: safeDrugIds,
-              toxicIdToIngredient: toxicIdToIngredientMap
-          });
-          console.log('=== DrugChart: Updated drugClassification store ===');
-          console.log('Toxic drugs:', toxic);
-          console.log('Safe drugs:', safeDrugs);
-
-          // 약물명 길이를 기준으로 동적 margin 계산
-          calculateDynamicMargin();
-
-          resolve();
-      };
+      if (String(row.hepato_flag) === '1') {
+        toxicNameSet.add(drugName);
+        toxicIdSet.add(drugId);
+      } else {
+        safeNameSet.add(drugName);
+        safeIdSet.add(drugId);
+      }
     });
+
+    toxic = Array.from(toxicNameSet);
+    toxicIds = Array.from(toxicIdSet);
+    safeDrugs = Array.from(safeNameSet);
+    safeDrugIds = Array.from(safeIdSet).filter(id => id !== "0" && id !== 0);
+
+    // Build toxicIndexMap: drug_concept_id -> index in toxic array
+    toxicIndexMap = new Map();
+    data.forEach(row => {
+      if (String(row.hepato_flag) === '1') {
+        const drugName = (row.drug_name || '').toLowerCase();
+        const idx = toxic.indexOf(drugName);
+        if (idx >= 0) {
+          toxicIndexMap.set(row.drug_concept_id || 0, idx);
+        }
+      }
+    });
+
+    // Build drug_concept_id -> ingredient name mapping
+    const toxicIdToIngredientMap = {};
+    for (const [id, index] of toxicIndexMap) {
+      toxicIdToIngredientMap[String(id)] = toxic[index];
+    }
+
+    // Update shared store for survey.svelte to use
+    drugClassification.set({
+      toxic: toxic,
+      toxicIds: toxicIds,
+      safe: safeDrugs,
+      safeIds: safeDrugIds,
+      toxicIdToIngredient: toxicIdToIngredientMap
+    });
+    console.log('=== DrugChart: Updated drugClassification store ===');
+    console.log('Toxic drugs:', toxic);
+    console.log('Safe drugs:', safeDrugs);
+
+    // 약물명 길이를 기준으로 동적 margin 계산
+    calculateDynamicMargin();
   }
 
   // 약물명의 최대 길이를 기준으로 동적 margin 계산
@@ -546,9 +554,9 @@
   // selectedPatient나 patientData 변경 시 데이터 재초기화
   $: if (selectedPatient && patientData) {
     isDataInitialized = false;
-    initializeData().then(async result => {
+    initializeData().then(result => {
       if (result) {
-        await processData(result.data, result.masterList);
+        classifyDrugs(result.data);
         isDataInitialized = true;
       }
     });

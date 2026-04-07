@@ -38,11 +38,11 @@
             ]
         },
         {
-            text: "Can the underlying disease or concomitant medications sufficiently explain the adverse event?",
+            text: "Is the adverse event a well-known specific pharmacological reaction to the drug? (e.g., anaphylaxis, drug-specific syndrome)",
             items: [
-                { text: "Yes (other cause is more likely)", code: "yes" },
-                { text: "No (other causes unlikely)", code: "no" },
-                { text: "Unclear", code: "unknown" }
+                { text: "Yes", code: "yes" },
+                { text: "No", code: "no" },
+                { text: "Unknown", code: "unknown" }
             ]
         },
         {
@@ -62,11 +62,11 @@
             ]
         },
         {
-            text: "Is the adverse event a well-known specific pharmacological reaction to the drug? (e.g., anaphylaxis, drug-specific syndrome)",
+            text: "Can the underlying disease or concomitant medications sufficiently explain the adverse event?",
             items: [
-                { text: "Yes", code: "yes" },
-                { text: "No", code: "no" },
-                { text: "Unknown", code: "unknown" }
+                { text: "Yes (other cause is more likely)", code: "yes" },
+                { text: "No (other causes unlikely)", code: "no" },
+                { text: "Unclear", code: "unknown" }
             ]
         }
     ];
@@ -154,32 +154,32 @@
 
     function determineCategory() {
         const q1 = answers.q1[0];
-        const q2 = answers.q2[0];
+        const q2 = answers.q2[0]; // Well-known reaction (swapped from old Q5)
         const q3 = answers.q3[0];
         const q4 = answers.q4[0];
-        const q5 = answers.q5[0];
+        const q5 = answers.q5[0]; // Alternative causes (swapped from old Q2)
 
         // Unassessable: no answers at all
         if (q1 === undefined) return "Unassessable";
 
-        // 1. Unlikely: Q1='No' AND Q2='Yes'
-        if (q1 === 'no' && q2 === 'yes') {
+        // 1. Unlikely: Q1='No' AND Q5='Yes' (alternative causes likely)
+        if (q1 === 'no' && q5 === 'yes') {
             return "Unlikely";
         }
 
-        // 2. Certain: Q1='Yes' AND Q2='No' AND Q3='Yes' AND Q4='Yes' AND Q5='Yes'
-        //    If Q5≠'Yes', downgrade to Probable
-        if (q1 === 'yes' && q2 === 'no' && q3 === 'yes' && q4 === 'yes') {
-            return q5 === 'yes' ? "Certain" : "Probable";
+        // 2. Certain: Q1='Yes' AND Q5='No' AND Q3='Yes' AND Q4='Yes' AND Q2='Yes'
+        //    If Q2≠'Yes', downgrade to Probable
+        if (q1 === 'yes' && q5 === 'no' && q3 === 'yes' && q4 === 'yes') {
+            return q2 === 'yes' ? "Certain" : "Probable";
         }
 
-        // 3. Probable: Q1='Yes' AND Q2='No' AND Q3='Yes' (Q4 doesn't matter)
-        if (q1 === 'yes' && q2 === 'no' && q3 === 'yes') {
+        // 3. Probable: Q1='Yes' AND Q5='No' AND Q3='Yes' (Q4 doesn't matter)
+        if (q1 === 'yes' && q5 === 'no' && q3 === 'yes') {
             return "Probable";
         }
 
-        // 4. Possible: Q1='Yes' AND ((Q2='Yes' or Q2='Unknown') OR (Q3='No' or Q3='Unknown'))
-        if (q1 === 'yes' && ((q2 === 'yes' || q2 === 'unknown') || (q3 === 'no' || q3 === 'unknown'))) {
+        // 4. Possible: Q1='Yes' AND ((Q5='Yes' or Q5='Unknown') OR (Q3='No' or Q3='Unknown'))
+        if (q1 === 'yes' && ((q5 === 'yes' || q5 === 'unknown') || (q3 === 'no' || q3 === 'unknown'))) {
             return "Possible";
         }
 

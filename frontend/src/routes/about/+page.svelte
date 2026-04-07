@@ -46,7 +46,7 @@
               Download the SQL query file that extracts ICI-treated patients with hepatotoxicity events.
             </El>
             <El row style="margin-top: 15px;">
-              <a href="/Query_ICI_Hepatotoxicity_Webtool_250923.txt" download style="display: inline-flex; align-items: center; padding: 10px 20px; background-color: #3b82f6; color: white; text-decoration: none; border-radius: 6px; font-weight: 500;">
+              <a href="/Query_ICI_Hepatotoxicity_Webtool_260407.txt" download style="display: inline-flex; align-items: center; padding: 10px 20px; background-color: #3b82f6; color: white; text-decoration: none; border-radius: 6px; font-weight: 500;">
                 📥 Download Query File
               </a>
             </El>
@@ -154,6 +154,10 @@
                 <tr>
                   <td style="border: 1px solid #e2e8f0; padding: 10px; font-family: monospace;">diagnosis_group</td>
                   <td style="border: 1px solid #e2e8f0; padding: 10px;">Drug hepatotoxicity classification (toxic/safe)</td>
+                </tr>
+                <tr>
+                  <td style="border: 1px solid #e2e8f0; padding: 10px; font-family: monospace;">hepato_flag</td>
+                  <td style="border: 1px solid #e2e8f0; padding: 10px;">Indicates whether the drug contributes to hepatotoxicity; a value of 1 means it does</td>
                 </tr>
               </table>
             </El>

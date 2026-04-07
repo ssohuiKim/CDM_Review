@@ -11,10 +11,10 @@ import { getMockNaranjoReasoning, mockHealthCheck } from './MockAIClient.js';
  */
 export const WHO_UMC_QUESTIONS = [
     "Is the time interval between drug administration and adverse event onset pharmacologically plausible?",
-    "Can the underlying disease or concomitant medications sufficiently explain the adverse event?",
+    "Is the adverse event a well-known specific pharmacological reaction to the drug?",
     "Was there clinically reasonable improvement when the suspected drug was discontinued or reduced?",
     "Did the adverse event recur upon re-administration of the same drug?",
-    "Is the adverse event a well-known specific pharmacological reaction to the drug?"
+    "Can the underlying disease or concomitant medications sufficiently explain the adverse event?"
 ];
 
 /**
@@ -44,17 +44,6 @@ Q1 (Time interval plausibility): Is the time between ICI drug administration and
   If grade increase occurred only BEFORE ICI administration or no grade increase exists = NO.
   If insufficient data = Unknown.
 
-Q2 (Alternative causes): Can underlying disease or concomitant medications sufficiently explain the adverse event?
-- IMPORTANT: Evaluate ALL hepatotoxicity events (every grade > 0 occurrence), not just the first one.
-- Use the Q2 HELPER data which provides pre-computed distances for EACH event. USE these values directly — do NOT recalculate.
-- The Q2 HELPER shows whether each event occurred DURING drug administration or AFTER it, with pre-computed distances.
-- Decision (use Q2 HELPER directly):
-  If ANY event has a toxic drug with distance ≤ ICI distance + 7 days = YES (alternative cause plausible for at least one event).
-  If no toxic drugs exist = NO.
-  If ALL events show ICI distance significantly smaller than all toxic drugs = NO.
-  If timing data is insufficient to compare = Unknown.
-- Check the OVERALL SUMMARY in Q2 HELPER for the final pre-computed conclusion.
-
 Q3 (Dechallenge - improvement on discontinuation): Was there improvement when ICI was discontinued?
 - Use the Q3 HELPER data which defines the exact evaluation windows and pre-computed results.
 - PREREQUISITE: An adverse event (grade > 0) must have occurred DURING the ICI exposure period to evaluate dechallenge.
@@ -76,7 +65,7 @@ Q3 (Dechallenge - improvement on discontinuation): Was there improvement when IC
 - Check the OVERALL CONCLUSION in Q3 HELPER for the final pre-computed answer.
 
 Q4 (Rechallenge): Did the adverse event recur upon re-administration?
-- NOTE: Q4 has its OWN rules independent from Q2 and Q3.
+- NOTE: Q4 has its OWN rules independent from Q3 and Q5.
 - If NOT re-administered (single exposure period only) = Unknown.
 - If re-administered (multiple exposure periods), use the Q4 HELPER which shows which periods had events (grade > 0).
 - "Recur" means: the adverse event must have appeared in an earlier period AND appeared again in a later period.
@@ -87,6 +76,17 @@ Q4 (Rechallenge): Did the adverse event recur upon re-administration?
 - CRITICAL: "No prior event" means you CANNOT determine rechallenge effect. Answer MUST be Unknown, NEVER No. You can ONLY answer No when an earlier period HAD an event but a later period did NOT.
 - MULTIPLE ICI DRUGS: If multiple ICI drugs exist, evaluate each separately. The OVERALL answer follows priority: YES > NO > Unknown. If ANY drug shows YES → overall YES. Check the Q4 HELPER OVERALL CONCLUSION.
 
+Q5 (Alternative causes): Can underlying disease or concomitant medications sufficiently explain the adverse event?
+- IMPORTANT: Evaluate ALL hepatotoxicity events (every grade > 0 occurrence), not just the first one.
+- Use the Q5 HELPER data which provides pre-computed distances for EACH event. USE these values directly — do NOT recalculate.
+- The Q5 HELPER shows whether each event occurred DURING drug administration or AFTER it, with pre-computed distances.
+- Decision (use Q5 HELPER directly):
+  If ANY event has a toxic drug with distance ≤ ICI distance + 7 days = YES (alternative cause plausible for at least one event).
+  If no toxic drugs exist = NO.
+  If ALL events show ICI distance significantly smaller than all toxic drugs = NO.
+  If timing data is insufficient to compare = Unknown.
+- Check the OVERALL SUMMARY in Q5 HELPER for the final pre-computed conclusion.
+
 === OUTPUT FORMAT (Chain-of-Thought) ===
 IMPORTANT: Write reasoning FIRST, then derive the answer from your reasoning.
 PROFESSIONAL TONE: In your reasoning, only mention drugs with complete and reliable timing information. Do NOT mention drugs with unknown or missing timing data. Focus only on the evidence you can verify.
@@ -94,9 +94,9 @@ Output ONLY valid JSON:
 {
   "answers": [
     {"question": 1, "reasoning": "[Analyze the data step by step]", "answer": "Yes/No", "confidence": "High/Medium/Low"},
-    {"question": 2, "reasoning": "[Analyze the data step by step]", "answer": "Yes/No/Unknown", "confidence": "High/Medium/Low"},
     {"question": 3, "reasoning": "[Analyze the data step by step]", "answer": "Yes/No/Unknown", "confidence": "High/Medium/Low"},
-    {"question": 4, "reasoning": "[Analyze the data step by step]", "answer": "Yes/No/Unknown", "confidence": "High/Medium/Low"}
+    {"question": 4, "reasoning": "[Analyze the data step by step]", "answer": "Yes/No/Unknown", "confidence": "High/Medium/Low"},
+    {"question": 5, "reasoning": "[Analyze the data step by step]", "answer": "Yes/No/Unknown", "confidence": "High/Medium/Low"}
   ]
 }`;
 
@@ -198,7 +198,7 @@ function createWhoUmcPrompt(patientData) {
         }
     });
 
-    // Q2 HELPER: Pre-compute temporal proximity for alternative causes
+    // Q5 HELPER: Pre-compute temporal proximity for alternative causes
     // Find ALL event days (all grade > 0 occurrences)
     const sortedGrades = [...sanitizedData.gradeChanges].sort((a, b) => a.day - b.day);
     const allEventDays = sortedGrades.filter(g => g.grade > 0);
@@ -241,17 +241,17 @@ function createWhoUmcPrompt(patientData) {
         return null;
     }
 
-    // Build Q2 helper string — evaluate ALL event days
-    let q2Helper = '';
+    // Build Q5 helper string — evaluate ALL event days
+    let q5Helper = '';
     if (allEventDays.length > 0 && toxicDrugs.length > 0) {
-        q2Helper = `\nQ2 HELPER (pre-computed — use these directly, do NOT recalculate):`;
-        q2Helper += `\n- Total events found: ${allEventDays.length} (all grade > 0 occurrences)`;
+        q5Helper = `\nQ5 HELPER (pre-computed — use these directly, do NOT recalculate):`;
+        q5Helper += `\n- Total events found: ${allEventDays.length} (all grade > 0 occurrences)`;
 
         let anyAlternativePlausible = false;
 
         allEventDays.forEach((event, idx) => {
             const evDay = event.day;
-            q2Helper += `\n\n  [Event ${idx + 1}] Day ${evDay} (Grade ${event.grade}):`;
+            q5Helper += `\n\n  [Event ${idx + 1}] Day ${evDay} (Grade ${event.grade}):`;
 
             // Find closest ICI relation for this event
             let iciRelation = null;
@@ -266,12 +266,12 @@ function createWhoUmcPrompt(patientData) {
 
             if (iciRelation) {
                 if (iciRelation.duringAdmin) {
-                    q2Helper += `\n    ICI (${iciDrugName}): DURING administration (Day ${iciRelation.period.start}~${iciRelation.period.end}) → distance = 0 days`;
+                    q5Helper += `\n    ICI (${iciDrugName}): DURING administration (Day ${iciRelation.period.start}~${iciRelation.period.end}) → distance = 0 days`;
                 } else {
-                    q2Helper += `\n    ICI (${iciDrugName}): ended Day ${iciRelation.period.end} → distance = ${iciRelation.distance} days`;
+                    q5Helper += `\n    ICI (${iciDrugName}): ended Day ${iciRelation.period.end} → distance = ${iciRelation.distance} days`;
                 }
             } else {
-                q2Helper += `\n    ICI: not administered before this event`;
+                q5Helper += `\n    ICI: not administered before this event`;
             }
 
             // Toxic drug relations for this event
@@ -279,15 +279,15 @@ function createWhoUmcPrompt(patientData) {
                 const rel = getDrugEventRelation(drug, evDay, true);
                 if (rel) {
                     if (rel.duringAdmin) {
-                        q2Helper += `\n    ${drug}: DURING administration (Day ${rel.period.start}~${rel.period.end}) → distance = 0 days`;
+                        q5Helper += `\n    ${drug}: DURING administration (Day ${rel.period.start}~${rel.period.end}) → distance = 0 days`;
                     } else {
-                        q2Helper += `\n    ${drug}: ended Day ${rel.period.end} → distance = ${rel.distance} days`;
+                        q5Helper += `\n    ${drug}: ended Day ${rel.period.end} → distance = ${rel.distance} days`;
                     }
                     // Check if this toxic drug is a plausible alternative for this event
                     if (iciRelation) {
                         if (rel.distance <= iciRelation.distance + 7) {
                             anyAlternativePlausible = true;
-                            q2Helper += ` ← ALTERNATIVE PLAUSIBLE (toxic distance ≤ ICI distance + 7)`;
+                            q5Helper += ` ← ALTERNATIVE PLAUSIBLE (toxic distance ≤ ICI distance + 7)`;
                         }
                     }
                 }
@@ -295,9 +295,9 @@ function createWhoUmcPrompt(patientData) {
         });
 
         // Overall summary
-        q2Helper += `\n\n- OVERALL SUMMARY: ${anyAlternativePlausible ? 'At least one event has a plausible alternative cause → YES' : 'No event has a plausible alternative cause → NO'}`;
+        q5Helper += `\n\n- OVERALL SUMMARY: ${anyAlternativePlausible ? 'At least one event has a plausible alternative cause → YES' : 'No event has a plausible alternative cause → NO'}`;
     } else if (allEventDays.length > 0 && toxicDrugs.length === 0) {
-        q2Helper = `\nQ2 HELPER: No toxic drugs exist → NO alternative causes`;
+        q5Helper = `\nQ5 HELPER: No toxic drugs exist → NO alternative causes`;
     }
 
     // Q3 HELPER: Pre-compute dechallenge evaluation windows for each period gap
@@ -443,20 +443,20 @@ ${rechallengeSummary}
 HEPATOTOXICITY GRADE CHANGES:
 ${gradeEvents}
 
-TOXIC MEDICATIONS (potential hepatotoxic - consider for Q2 alternative causes):
+TOXIC MEDICATIONS (potential hepatotoxic - consider for Q5 alternative causes):
 ${toxicDrugsStr}
 (Total: ${toxicDrugs.length} toxic drugs)
 
 TOTAL DURATION: ${sanitizedData.totalDays} days
 ${q1Helper}
-${q2Helper}
+${q5Helper}
 ${q3Helper}
 ${q4Helper}
 
 === TASK ===
-Based ONLY on the data above, answer all 4 WHO-UMC questions (Q1, Q2, Q3, Q4) using the decision rules.
+Based ONLY on the data above, answer all 4 WHO-UMC questions (Q1, Q3, Q4, Q5) using the decision rules.
 You MUST answer ALL 4 questions. Output JSON only in this exact format:
-{"answers":[{"question":1,"answer":"Yes/No/Unknown","reasoning":"...","confidence":"High/Medium/Low"},{"question":2,"answer":"...","reasoning":"...","confidence":"..."},{"question":3,"answer":"...","reasoning":"...","confidence":"..."},{"question":4,"answer":"...","reasoning":"...","confidence":"..."}]}`;
+{"answers":[{"question":1,"answer":"Yes/No/Unknown","reasoning":"...","confidence":"High/Medium/Low"},{"question":3,"answer":"...","reasoning":"...","confidence":"..."},{"question":4,"answer":"...","reasoning":"...","confidence":"..."},{"question":5,"answer":"...","reasoning":"...","confidence":"..."}]}`;
 }
 
 /**
@@ -558,7 +558,7 @@ function parseWhoUmcResponse(response) {
 
         console.log('[WHO-UMC PARSE] Raw answer question fields:', parsed.answers.map(a => ({ q: a.question, type: typeof a.question })));
 
-        const expectedQuestions = [1, 2, 3, 4];
+        const expectedQuestions = [1, 3, 4, 5];
 
         // Try standard mapping first
         let mapped = parsed.answers
@@ -571,18 +571,19 @@ function parseWhoUmcResponse(response) {
         // If standard mapping fails, use order-based mapping (AI returns correct order but wrong numbers)
         if (mapped.length < expectedQuestions.length && parsed.answers.length >= expectedQuestions.length) {
             console.warn('[WHO-UMC PARSE] Question numbers mismatch, using order-based mapping');
+            const orderMapping = [1, 3, 4, 5];
             mapped = parsed.answers.slice(0, 4).map((item, idx) => ({
                 ...item,
-                question: idx + 1
+                question: orderMapping[idx]
             }));
         }
 
         parsed.answers = mapped;
         console.log('[WHO-UMC PARSE] Final mapped questions:', parsed.answers.map(a => a.question));
 
-        // Q5 is always Yes (ICI-induced hepatotoxicity is well-documented)
+        // Q2 is always Yes (ICI-induced hepatotoxicity is a well-known pharmacological reaction)
         parsed.answers.push({
-            question: 5,
+            question: 2,
             reasoning: 'ICI-induced hepatotoxicity is a well-documented immune-mediated adverse reaction listed in the LiverTox database.',
             answer: 'Yes',
             confidence: 'High'
@@ -593,13 +594,13 @@ function parseWhoUmcResponse(response) {
     } catch (error) {
         console.error('Failed to parse WHO-UMC AI response:', error);
         return {
-            answers: [1, 2, 3, 4].map(qNum => ({
+            answers: [1, 3, 4, 5].map(qNum => ({
                 question: qNum,
                 answer: 'Unknown',
                 reasoning: 'Failed to parse AI response',
                 confidence: 'Low'
             })).concat({
-                question: 5,
+                question: 2,
                 reasoning: 'ICI-induced hepatotoxicity is a well-documented immune-mediated adverse reaction listed in the LiverTox database.',
                 answer: 'Yes',
                 confidence: 'High'

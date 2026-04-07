@@ -213,10 +213,10 @@
 
 		const questions = [
 			"Is the time interval between drug administration and adverse event onset pharmacologically plausible?",
-			"Can the underlying disease or concomitant medications sufficiently explain the adverse event?",
+			"Is the adverse event a well-known specific pharmacological reaction to the drug?",
 			"Was there clinically reasonable improvement when the suspected drug was discontinued or reduced?",
 			"Did the adverse event recur upon re-administration of the same drug?",
-			"Is the adverse event a well-known specific pharmacological reaction to the drug?"
+			"Can the underlying disease or concomitant medications sufficiently explain the adverse event?"
 		];
 
 		let result = `<div class="survey-box">`;
