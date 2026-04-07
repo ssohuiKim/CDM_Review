@@ -94,39 +94,32 @@
       toxicNum = Array(totalDays).fill(0);
       safeNum = Array(totalDays).fill(0);
       
-      const masterList = await fetchMasterList();
-      return { data, masterList };
+      return { data };
     }
     return null;
   }
 
-  async function fetchMasterList() {
-    const response = await fetch('/Rxnorm_without_blank.json');
-    return await response.json();
-  }
+  // hepato_flag 기반으로 독성(toxic) 및 안전(safe) 약물 분류
+  function classifyDrugs(data) {
+    const toxicNameSet = new Set();
+    const safeNameSet = new Set();
 
-  function processData(data, masterList) {
-    return new Promise((resolve) => {
-      const worker = new Worker('/worker.js');
-      worker.postMessage({ data: uniqDrugIds, toxicList: masterList });
-      worker.onmessage = function(e) {
-          const { toxic_ingredients, toxic_id: toxicID, safe_id: safeID, toxicIndexMap: toxicmap } = e.data;
-          toxic = toxic_ingredients;
-          toxicIds = toxicID;
-          toxicIndexMap = toxicmap;
+    data.forEach(row => {
+      const drugName = (row.drug_name || '').toLowerCase();
+      if (!drugName) return;
 
-          safeDrugs = safeID
-            .map(id => {
-              const index = drugConceptIds.indexOf(id);
-              return index >= 0 ? drugNames[index] : '';
-            })
-            .filter(drug => drug !== "")
-            .map(drug => drug.toLowerCase());
-          safeDrugs = Array.from(new Set(safeDrugs));
-          safeDrugIds = Array.from(new Set(safeID.filter(id => id !== "0")));
-          resolve();
-      };
+      const isICI = ICI_LIST.some(ici => ici.toLowerCase() === drugName);
+      if (isICI) return;
+
+      if (String(row.hepato_flag) === '1') {
+        toxicNameSet.add(drugName);
+      } else {
+        safeNameSet.add(drugName);
+      }
     });
+
+    toxic = Array.from(toxicNameSet);
+    safeDrugs = Array.from(safeNameSet);
   }
 
   let canvas;
@@ -208,9 +201,9 @@
   // selectedPatient나 patientData 변경 시 데이터 재초기화
   $: if (selectedPatient && patientData) {
     isDataInitialized = false;
-    initializeData().then(async result => {
+    initializeData().then(result => {
       if (result) {
-        await processData(result.data, result.masterList);
+        classifyDrugs(result.data);
         isDataInitialized = true;
       }
     });
@@ -219,9 +212,9 @@
   onMount(() => {
     if (selectedPatient && patientData) {
       isDataInitialized = false;
-      initializeData().then(async result => {
+      initializeData().then(result => {
         if (result) {
-          await processData(result.data, result.masterList);
+          classifyDrugs(result.data);
           isDataInitialized = true;
         }
       });
