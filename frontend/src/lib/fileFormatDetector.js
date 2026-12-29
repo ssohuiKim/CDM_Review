@@ -22,7 +22,7 @@ export class FileFormatDetector {
     const lines = this.preprocessLines(content);
     
     if (lines.length < 2) {
-      throw new Error('파일에 충분한 데이터가 없습니다. 최소 2줄 이상이 필요합니다.');
+      throw new Error('The file does not contain enough data. At least 2 lines are required.');
     }
 
     // 파일 확장자 힌트
@@ -45,7 +45,7 @@ export class FileFormatDetector {
 
     // 결과 검증
     if (bestDelimiter.totalScore < 0.5) {
-      throw new Error('적절한 구분자를 찾을 수 없습니다. 파일 포맷을 확인해주세요.');
+      throw new Error('Could not find a suitable delimiter. Please check the file format.');
     }
 
     return {
@@ -217,14 +217,14 @@ export class FileFormatDetector {
    */
   formatDetectionResult(result) {
     const confidencePercent = Math.round(result.confidence * 100);
-    let message = `감지된 파일 포맷: ${result.delimiterName} (신뢰도: ${confidencePercent}%)`;
+    let message = `Detected file format: ${result.delimiterName} (confidence: ${confidencePercent}%)`;
     
     if (result.confidence > 0.8) {
-      message += ' ✅ 높은 신뢰도';
+      message += ' ✅ High confidence';
     } else if (result.confidence > 0.6) {
-      message += ' ⚠️ 보통 신뢰도';
+      message += ' ⚠️ Medium confidence';
     } else {
-      message += ' ❌ 낮은 신뢰도 - 수동 확인 권장';
+      message += ' ❌ Low confidence - manual check recommended';
     }
     
     return message;

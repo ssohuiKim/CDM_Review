@@ -5,3 +5,7 @@ localai/models/*.safetensors
 
 # Figures (paper figures, not needed in repo)
 figures/
+
+# 평가용 환자 데이터·실행 결과 (PHI 가능성, 커밋 금지)
+druglab_*.tsv
+eval/outputs/

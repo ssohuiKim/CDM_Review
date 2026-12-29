@@ -10,6 +10,10 @@
 	import AxisChart from '../../lib/axisChart.svelte';
 	import HoverBox from '../../lib/hover.svelte';
 	import Survey from '../../lib/survey.svelte';
+	// RUCAM 마스터 파일(xlsx)로 불러온 환자 자료는 이 브라우저에만 있고, 가운데 그림만 새 그림으로 바뀐다
+	import { cohort, loadCohort } from '$lib/cohort/store.js';
+	import PatientView from '$lib/cohort/PatientView.svelte';
+	import { inferCodeIngredients } from '$lib/cohort/codeProducts.js';
 	// Literature Assistant 컴포넌트
 	import CircularAssistantButton from '../../lib/literatureAssistant/CircularAssistantButton.svelte';
 	import LiteratureAssistant from '../../lib/literatureAssistant/LiteratureAssistant.svelte';
@@ -27,6 +31,14 @@
 	let selectedPatient = null;
 	let patientData = {};
 	let surveyRef;
+	let viewRef;
+	let livertox = null; // livertox_grades.json (환자와 무관한 공개 자료)
+
+	$: useCohort = $cohort.status === 'ready';
+	// 기존 CDM 업로드 흐름(DuckDB, Naranjo AI 워커)은 새 자료가 없다고 확정된 뒤에만 쓴다
+	$: legacyMode = $cohort.status === 'empty';
+	$: cohortById = new Map($cohort.patients.map((p) => [p.study_id, p]));
+	$: codeIngredients = useCohort ? inferCodeIngredients($cohort.patients) : new Map();
 
 	// 챗봇 상태 추가
 	let isChatOpen = false;
@@ -44,6 +56,17 @@
 		} else {
 			// 새로고침: 즉시 표시
 			console.log("🔄 Refresh - loading in background");
+		}
+
+		// 0. RUCAM 마스터 파일로 불러온 자료가 있는지 먼저 확인 (이 브라우저의 IndexedDB)
+		await loadCohort();
+		if ($cohort.status === 'ready') {
+			const res = await fetch('/livertox_grades.json');
+			livertox = await res.json();
+			const saved = sessionStorage.getItem("cdm_review_selected_patient");
+			selectedPatient = saved && cohortById.has(saved) ? saved : null;
+			isDataLoading = false;
+			return;
 		}
 
 		// 1. selectedPatient 먼저 복원 (sessionStorage - 빠름)
@@ -73,8 +96,8 @@
 
 	// Automatically sync with store (including IndexedDB)
 	$: {
-	  patients = Object.keys($groupedPatientData);
-	  patientData = $groupedPatientData;
+	  patients = useCohort ? $cohort.patients.map((p) => p.study_id) : Object.keys($groupedPatientData);
+	  patientData = useCohort ? {} : $groupedPatientData;
 	  
 	  if (patients.length > 0) {
 		console.log("🔄 Store 업데이트 - 환자 수:", patients.length);
@@ -90,7 +113,7 @@
   
 	function selectPatient(patientNum) {
 		selectedPatient = patientNum;
-		if (surveyRef && typeof surveyRef.reset === "function") {
+		if (!useCohort && surveyRef && typeof surveyRef.reset === "function") {
 			surveyRef.reset(); // 설문 상태 초기화
 		}
 		console.log("Selected Patient:", selectedPatient);
@@ -457,6 +480,10 @@
 			alert("Please select a patient first.");
 			return;
 		}
+		if (useCohort) {
+			try { await viewRef?.exportPng(); } catch (e) { alert(e.message); }
+			return;
+		}
 		showLoading = true;
 
 		if (surveyRef && typeof surveyRef.saveToLocalStorage === 'function') {
@@ -548,7 +575,7 @@
 	}
 	.sidebar {
 		border-right: 1px solid #e5e7eb;
-		width: 200px;
+		width: 190px;
 		height: 100%;
 		overflow-y: auto;
 		padding: 12px;
@@ -581,7 +608,7 @@
 		background: white;
 		border: 1px solid #e5e7eb;
 		border-radius: 6px;
-		padding: 8px;
+		padding: 7px;
 		margin-bottom: 6px;
 		cursor: pointer;
 		transition: all 0.15s ease;
@@ -679,6 +706,10 @@
 		z-index: 1;
 		background-color: rgb(255, 255, 255, 0.5);
 	}
+	.rucam-placeholder h4 { margin: 0 0 8px; font-size: 1.1rem; }
+	.rucam-placeholder p { color: #4a5663; }
+	.rucam-placeholder .note { font-size: 0.85rem; color: #6b7280; border-top: 1px solid #e5e7eb; padding-top: 10px; margin-top: 16px; }
+	.no-data { padding: 12px 4px; color: #4a5663; }
 	.survey {
 		width: 360px;
 		background-color: white;
@@ -804,16 +835,18 @@
 						<polyline points="7,10 12,15 17,10"/>
 						<line x1="12" y1="15" x2="12" y2="3"/>
 					</svg>
-					Export This Data
-				</button>
-				<button class="text-button" on:click={downloadAllCharts}>
+					{useCohort ? 'Export This Figure (PNG)' : 'Export This Data'}
+					</button>
+				{#if !useCohort}
+					<button class="text-button" on:click={downloadAllCharts}>
 					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 						<path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
 						<polyline points="7,10 12,15 17,10"/>
 						<line x1="12" y1="15" x2="12" y2="3"/>
 					</svg>
 					Export All Data
-				</button>
+					</button>
+					{/if}
 			</div>
 		</div>
 	</div>
@@ -826,8 +859,11 @@
 				<p style="margin-top: 1rem; color: #6b7280;">Loading patient data...</p>
 			</div>
 		{:else}
-			<div class="card">
-				<!-- 좌측 환자 목록 -->
+			{#if $cohort.status === 'empty' && patients.length === 0}
+					<p class="no-data">No patient data loaded. Please <a href="/">select a file</a> (the RUCAM master file in XLSX format).</p>
+				{/if}
+				<div class="card">
+					<!-- 좌측 환자 목록 -->
 				<div class="sidebar">
 					<div class="patients-header">
 						<h3>Patients</h3>
@@ -848,7 +884,11 @@
 								</div>
 								<div class="patient-info">
 									<div class="patient-name">Patient {patientNum}</div>
-									{#if patientData[patientNum] && patientData[patientNum][0] && patientData[patientNum][0].age}
+									{#if useCohort}
+											{#if cohortById.get(patientNum)?.fields.age != null}
+												<div class="age-badge">{cohortById.get(patientNum).fields.age} years old</div>
+											{/if}
+										{:else if patientData[patientNum] && patientData[patientNum][0] && patientData[patientNum][0].age}
 										<div class="age-badge">{patientData[patientNum][0].age} years old</div>
 									{/if}
 								</div>
@@ -859,7 +899,16 @@
 
 				<!-- 중앙 영역: 스크롤 컨테이너 -->
 				<div class="scroll-container" on:scroll={handleScroll}>
-					<div class="canvas-container" style="min-width: {minWidth}px;">
+					{#if useCohort}
+							{#if selectedPatient !== null && cohortById.has(selectedPatient) && livertox}
+								{#key selectedPatient}
+									<PatientView bind:this={viewRef} patient={cohortById.get(selectedPatient)} {livertox} {codeIngredients} />
+								{/key}
+							{:else}
+								<p style="padding: 16px;">Please select a patient to view their data.</p>
+							{/if}
+						{:else if legacyMode}
+						<div class="canvas-container" style="min-width: {minWidth}px;">
 						{#if selectedPatient !== null}
 							<!-- DrugChart와 HoverBox를 각각 overlap 클래스를 가진 컨테이너로 감싸서 겹치게 함 -->
 							<div class="overlap">
@@ -872,13 +921,14 @@
 							<p>Please select a patient to view their data.</p>
 						{/if}
 					</div>
-					<!-- 좌측 고정 축 (col) -->
-					{#if isColScrolled}
+					{/if}
+						<!-- 좌측 고정 축 (col) -->
+					{#if !useCohort && isColScrolled}
 						<div class="fixed-col" style="width: {dynamicMarginRight}px;">
 							<AxisChart type="col" {selectedPatient} {patientData} {minWidth} />
 						</div>
 					{/if}
-					{#if isRowScrolled}
+					{#if !useCohort && isRowScrolled}
 						<!-- 하단 고정 축 (row) -->
 						<div class="fixed-row">
 							<AxisChart type="row" {selectedPatient} {patientData} {minWidth} />
@@ -888,7 +938,15 @@
 
 				<!-- 오른쪽 Survey 영역 -->
 				<div class="survey">
-					<Survey bind:this={surveyRef} {selectedPatient} {patientData} />
+					{#if useCohort}
+						<div class="rucam-placeholder">
+							<h4>RUCAM assessment</h4>
+							<p>The 7-item RUCAM assessment will appear in this panel.</p>
+							<p class="note">Everything on this page is processed in your browser only. No patient data is sent to a server.</p>
+						</div>
+					{:else if legacyMode}
+						<Survey bind:this={surveyRef} {selectedPatient} {patientData} />
+					{/if}
 				</div>
 			</div>
 		{/if}
@@ -906,7 +964,7 @@
 
 <Modal title="Hepatotoxic Drug" bind:show>
 	<ModalBody>
-		Currently, hepatotoxic drugs are classified according to the National Library of Medicine (NIH)'s Master List of LiverTox Drugs (October 2023).
+		Hepatotoxic drugs are classified by the LiverTox likelihood score (A, B = hepatotoxic; sensitivity analysis: A, B, C) according to the National Library of Medicine (NIH)'s Master List of LiverTox Drugs (last updated January 30, 2026). Drugs with grade X or not in the list are shown as "unknown", not as non-hepatotoxic.
 		<br /><br />
 		LiverTox: Clinical and Research Information on Drug-Induced Liver Injury [Internet]. Bethesda (MD): National Institute of Diabetes and Digestive and Kidney Diseases; 2012-. Master List of LiverTox Drugs. [Updated 2023 Feb 10].
 		<br /><br />

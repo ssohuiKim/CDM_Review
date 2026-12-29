@@ -3,3 +3,7 @@ build
 .git
 .vscode
 *.log
+/frontend/static/update/*
+!.env.example
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*

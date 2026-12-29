@@ -1,0 +1,6 @@
+# 배포 폴더(/bce/groups/pnucolab-old/analysis/CDM_Review)가 읽기 전용이라 여기 둔다.
+# 호스트 11434는 시스템 ollama(root)가 점유하므로 컨테이너 ollama의 호스트 포트 노출을 뺀다.
+# frontend는 내부 네트워크(ollama:11434)로만 접근하므로 동작에 지장 없다.
+services:
+  ollama:
+    ports: !reset []

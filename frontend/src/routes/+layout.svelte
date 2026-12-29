@@ -8,6 +8,11 @@
 </svelte:head>
 
 <style>
+	/* 글꼴 고정: 앱이 글꼴 파일을 가지고 있지 않아서, 목록의 글꼴이 하나도 없는 컴퓨터(예: Linux)에서는
+	   글자가 넓은 대체 글꼴(DejaVu Sans)로 그려져 가로로 늘어나 보인다. Arial을 먼저 쓰고, 없으면 같은 폭의 Liberation Sans를 쓴다. */
+	:global(html body) {
+		font-family: Arial, 'Liberation Sans', Helvetica, sans-serif;
+	}
 	.nav-button {
 		background: none;
 		border: none;
