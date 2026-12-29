@@ -25,8 +25,25 @@
   $: tl = buildTimeline(patient, lookup, thresholdKey, codeIngredients);
   $: h = tl.header;
   $: f = patient.fields;
-  $: xMin = fullRange && tl.domain.fullMin < -90 ? tl.domain.fullMin : tl.domain.min;
-  $: xMax = tl.domain.max;
+  // ---- 시간축 확대/이동 (모든 패널이 같은 구간을 쓴다) ----
+  const MIN_SPAN = 3; // 가장 많이 확대했을 때 보이는 일수
+  let zoom = null; // null이면 전체, 아니면 [시작일, 끝일]
+  $: baseMin = fullRange && tl.domain.fullMin < -90 ? tl.domain.fullMin : tl.domain.min;
+  $: baseMax = tl.domain.max;
+  $: xMin = zoom ? zoom[0] : baseMin;
+  $: xMax = zoom ? zoom[1] : baseMax;
+  $: { fullRange; zoom = null; } // 보는 범위를 바꾸면 확대는 처음 상태로
+
+  function setZoom(min, max) {
+    const span = Math.max(max - min, MIN_SPAN);
+    if (span >= baseMax - baseMin - 0.5) { zoom = null; return; }
+    let a = min, b = min + span;
+    if (a < baseMin) { a = baseMin; b = a + span; }
+    if (b > baseMax) { b = baseMax; a = b - span; }
+    zoom = [a, b];
+  }
+  const zoomBy = (factor) => { const c = (xMin + xMax) / 2, half = ((xMax - xMin) / 2) * factor; setZoom(c - half, c + half); };
+  const pan = (fraction) => { const d = (xMax - xMin) * fraction; setZoom(xMin + d, xMax + d); };
   $: rText = typeof f.r_ratio === 'number' ? `R ${f.r_ratio >= 10 ? f.r_ratio.toFixed(0) : f.r_ratio.toFixed(1)}` : '';
 
   /** 현재 그림을 PNG로 저장 (브라우저 안에서 변환, 서버 호출 없음) */
@@ -94,6 +111,16 @@
         <span class="g"><b style="background:{c}"></b>Grade {i}</span>
       {/each}
     </div>
+    <div class="zoombar">
+      <span class="lbl">Zoom</span>
+      <button type="button" class="zbtn" title="Zoom out" disabled={!zoom} on:click={() => zoomBy(2)}>−</button>
+      <button type="button" class="zbtn" title="Zoom in" disabled={xMax - xMin <= MIN_SPAN + 0.01} on:click={() => zoomBy(0.5)}>+</button>
+      <button type="button" class="zbtn wide" title="Show the whole period" disabled={!zoom} on:click={() => (zoom = null)}>Reset</button>
+      <button type="button" class="zbtn" title="Move earlier" disabled={!zoom} on:click={() => pan(-0.5)}>◀</button>
+      <button type="button" class="zbtn" title="Move later" disabled={!zoom} on:click={() => pan(0.5)}>▶</button>
+      {#if zoom}<span class="range">Days {Math.round(xMin)} to {Math.round(xMax)}</span>{/if}
+      <span class="hint">Drag on a chart to zoom to that period · Ctrl + wheel to zoom · Shift + drag to move</span>
+    </div>
     {#if tl.domain.fullMin < -90}
       <div class="controls">
         <label><input type="checkbox" bind:checked={fullRange} /> Show earlier than 90 days before the first dose</label>
@@ -102,7 +129,7 @@
   </div>
 
   <div class="figure" bind:this={figureHost}>
-    <PatientFigure {tl} {xMin} {xMax} thresholdLabel={THRESHOLDS[thresholdKey].label}>
+    <PatientFigure {tl} {xMin} {xMax} thresholdLabel={THRESHOLDS[thresholdKey].label} on:zoom={(e) => setZoom(e.detail.min, e.detail.max)}>
       <!-- ALP / total bilirubin 그래프 바로 아래에 놓이는 간독성 약 기준 선택 -->
       <div slot="definition" class="def">
         <span class="lbl">Hepatotoxic drug definition (LiverTox)</span>
@@ -134,6 +161,14 @@
   .g { display: inline-flex; align-items: center; gap: 6px; font-size: 0.9rem; }
   .g b { width: 18px; height: 14px; display: inline-block; }
   .controls { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 0.9rem; }
+  .zoombar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 0.85rem; }
+  .zoombar .lbl { font-weight: 600; margin-right: 2px; }
+  .zbtn { min-width: 28px; height: 26px; padding: 0 8px; border: 1px solid #c5ccd3; border-radius: 4px; background: #fff; color: #1f2933; cursor: pointer; font-size: 0.85rem; line-height: 1; }
+  .zbtn:hover:not(:disabled) { background: #eef2f7; }
+  .zbtn:disabled { color: #b3bcc6; cursor: default; }
+  .zbtn.wide { padding: 0 10px; }
+  .zoombar .range { color: #1d4ed8; font-weight: 600; margin-left: 6px; }
+  .zoombar .hint { color: #6b7480; margin-left: 8px; }
   .def { display: flex; align-items: center; gap: 14px; white-space: nowrap; }
   .def .lbl { font-weight: 600; }
   .def label { display: inline-flex; align-items: center; gap: 5px; margin: 0; cursor: pointer; }

@@ -8,7 +8,7 @@ import { parseMaster, isMasterRows } from './master.js';
 import { createLookup, classifyDrug, splitIngredients, NOT_IN_LIST } from './livertox.js';
 import { gradeTest, gradeByDay, baselineFrom } from './ctcae.js';
 import { dailyRatios, preOnsetRatio, buildTimeline, shortDrugLabel } from './timeline.js';
-import { logAxis, pickLabelPoints } from './scale.js';
+import { logAxis, pickLabelPoints, dayTicks } from './scale.js';
 import { inferCodeIngredients } from './codeProducts.js';
 
 const read = (rel) => JSON.parse(fs.readFileSync(new URL(rel, import.meta.url), 'utf8'));
@@ -199,4 +199,15 @@ test('추정 성분 개수가 이름의 성분 수와 다르면 팝업이 "일�
   const p = patients.find((x) => x.series.comed.some((d) => partialCodes.includes(d.name)));
   const d = buildTimeline(p, lookup, 'main', codeIngredients).comed.find((x) => partialCodes.includes(x.name));
   assert.ok(d.inferred.declaredCount > d.inferred.parts.length);
+});
+
+test('일수 눈금: 확대한 좁은 구간에서도 1, 2, 5일 단위 눈금이 나온다', () => {
+  const narrow = dayTicks(85, 99.5);
+  assert.ok(narrow.length >= 5 && narrow.length <= 12, `눈금 수 ${narrow.length}`);
+  assert.ok(narrow.every(Number.isInteger));
+  const step = narrow[1] - narrow[0];
+  assert.ok([1, 2, 5].includes(step), `간격 ${step}`);
+  assert.ok(narrow.every((t, i) => i === 0 || t - narrow[i - 1] === step), '일정한 간격');
+  assert.deepEqual(dayTicks(10, 14), [10, 11, 12, 13, 14]);
+  assert.equal(dayTicks(-90, 520)[1] - dayTicks(-90, 520)[0], 100, '넓은 구간은 예전처럼 굵은 눈금');
 });

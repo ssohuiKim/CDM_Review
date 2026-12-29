@@ -26,7 +26,7 @@ export function logAxis(values, minSpan = [0.5, 2]) {
 /** 보기 좋은 정수 눈금 (일수 축) */
 export function dayTicks(min, max, target = 12) {
   const span = max - min;
-  const steps = [10, 20, 25, 30, 50, 100, 200];
+  const steps = [1, 2, 5, 10, 20, 25, 30, 50, 100, 200]; // 확대했을 때 며칠 단위 눈금도 나오도록 1, 2, 5를 둔다
   const step = steps.find((s) => span / s <= target) ?? 500;
   const out = [];
   for (let t = Math.ceil(min / step) * step; t <= max; t += step) out.push(t);

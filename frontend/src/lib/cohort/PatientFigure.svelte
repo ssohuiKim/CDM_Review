@@ -5,6 +5,7 @@
   import { linear, logScale, logAxis, dayTicks, pickLabelPoints } from './scale.js';
   import VLines from './VLines.svelte';
   import { createPopperActions } from 'svelte-popperjs';
+  import { createEventDispatcher } from 'svelte';
 
   export let tl;                 // buildTimeline() 결과
   export let xMin;
@@ -27,6 +28,56 @@
   $: x = linear([xMin, xMax], [x0, x1]);
   $: dayW = (x1 - x0) / (xMax - xMin);
   $: ticks = dayTicks(xMin, xMax);
+
+  // ---- 확대/이동: 이 컴포넌트는 값을 바꾸지 않고 'zoom' 이벤트로 새 시간 구간만 부모(PatientView)에 알린다 ----
+  //   - 그림 위를 드래그: 그 기간으로 확대 (모든 패널이 같은 시간축이라 함께 확대됨)
+  //   - Ctrl(또는 ⌘) + 휠: 마우스 위치를 중심으로 확대/축소. 그냥 휠은 화면 스크롤 그대로
+  //   - Shift + 드래그: 이동
+  const dispatch = createEventDispatcher();
+  let svgEl;
+  let brush = null; // { a, b, pan, startMin, startMax, startClientX, moved } (a, b는 그림 좌표)
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  function toVbX(clientX) {
+    const pt = svgEl.createSVGPoint();
+    pt.x = clientX;
+    pt.y = 0;
+    return pt.matrixTransform(svgEl.getScreenCTM().inverse()).x;
+  }
+  const dayAt = (vx) => xMin + ((vx - x0) / (x1 - x0)) * (xMax - xMin);
+  function onDown(e) {
+    if (e.button !== 0) return;
+    if (e.target.closest && e.target.closest('foreignObject')) return; // 간독성 기준 선택 줄은 그대로 눌리게
+    const vx = toVbX(e.clientX);
+    if (vx < x0 || vx > x1) return;
+    hide();
+    brush = { a: vx, b: vx, pan: e.shiftKey, startMin: xMin, startMax: xMax, startClientX: e.clientX, moved: false };
+    e.preventDefault();
+  }
+  function onMove(e) {
+    if (!brush) return;
+    if (brush.pan) {
+      const dd = -((toVbX(e.clientX) - toVbX(brush.startClientX)) / (x1 - x0)) * (brush.startMax - brush.startMin);
+      dispatch('zoom', { min: brush.startMin + dd, max: brush.startMax + dd });
+    } else {
+      brush = { ...brush, b: clamp(toVbX(e.clientX), x0, x1), moved: brush.moved || Math.abs(e.clientX - brush.startClientX) > 4 };
+    }
+  }
+  function onUp() {
+    if (!brush) return;
+    if (!brush.pan && brush.moved) {
+      dispatch('zoom', { min: dayAt(Math.min(brush.a, brush.b)), max: dayAt(Math.max(brush.a, brush.b)) });
+    }
+    brush = null;
+  }
+  function onWheel(e) {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    const vx = toVbX(e.clientX);
+    if (vx < x0 || vx > x1) return;
+    const f = Math.exp(e.deltaY * 0.0015);
+    const c = dayAt(vx);
+    dispatch('zoom', { min: c - (c - xMin) * f, max: c + (xMax - c) * f });
+  }
   $: died = tl.header.endReason === 'DEATH';
   const END_TOP = { DEATH: 'Death', LAST_VISIT: 'Last visit', DATA_CUTOFF: 'Data cutoff' };
   $: endTop = END_TOP[tl.header.endReason] ?? 'End';
@@ -34,6 +85,8 @@
   // ---- 위쪽 라벨(발생일, 종료): 각자의 세로선 위에 가운데 맞춤으로 두 줄 ----
   const LABEL_Y1 = 20, LABEL_Y2 = 35;
   const textW = (top, bottom) => Math.max(top.length * 7.2, bottom.length * 6.4); // 13px 글자의 대략적인 폭
+  $: onsetVisible = tl.onsetDay != null && tl.onsetDay >= xMin && tl.onsetDay <= xMax; // 확대해서 보이는 구간 밖이면 라벨을 그리지 않는다
+  $: endVisible = tl.endDay != null && tl.endDay >= xMin && tl.endDay <= xMax;
   $: xOn = tl.onsetDay != null ? x(tl.onsetDay) : null;
   $: xEnd = tl.endDay != null ? x(tl.endDay) : null;
   $: wOn = textW('Onset', `(day ${tl.onsetDay})`);
@@ -46,11 +99,12 @@
   $: fluidRows = tl.fluids.length ? 1 : 0;
   $: nComed = tl.comed.length + fluidRows;
   $: yGrade = 48; // 위쪽 라벨 두 줄과 여백이 들어갈 자리
-  $: yIci = yGrade + 34 + 12;
-  $: yLab1 = yIci + iciRows * 34 + 14;
+  $: yIci = yGrade + 34 + 20;
+  const SECTION_GAP = 45; // 패널 사이 간격 기준: ALP/빌리루빈 그래프 아래 끝에서 'Hepatotoxic drug definition' 줄까지의 거리
+  $: yLab1 = yIci + iciRows * 34 + SECTION_GAP;
   $: hLab = 190;
-  $: yLab2 = yLab1 + hLab + 14;
-  $: yDef = yLab2 + hLab + 45; // 'Hepatotoxic drug definition' 선택 줄 (ALP/빌리루빈 그래프 바로 아래)
+  $: yLab2 = yLab1 + hLab + SECTION_GAP;
+  $: yDef = yLab2 + hLab + SECTION_GAP; // 'Hepatotoxic drug definition' 선택 줄 (ALP/빌리루빈 그래프 바로 아래)
   $: hDef = 26;
   $: yLegend = yLab2 + hLab + 90; // 범례는 선택 줄 아래, 병용약 표 바로 위
   $: yComed = yLegend + 16;
@@ -66,13 +120,13 @@
   $: H = yNote + 80;
 
   // ---- 검사 패널 ----
-  const inRange = (d) => d >= xMin && d <= xMax;
-  function panelAxis(a, b) {
-    const vals = [...a, ...b].filter((p) => inRange(p[0])).map((p) => p[1]);
+  const inRange = (d) => d >= xMin && d <= xMax; // 주의: 반응형 문장이나 템플릿에서 이 함수만 부르면 확대해도 다시 계산되지 않는다. xMin, xMax를 직접 쓸 것.
+  function panelAxis(a, b, lo, hi) {
+    const vals = [...a, ...b].filter((p) => p[0] >= lo && p[0] <= hi).map((p) => p[1]);
     return logAxis(vals.length ? vals : [1], [0.5, 2]);
   }
-  $: ax1 = panelAxis(tl.labs.alt, tl.labs.ast);
-  $: ax2 = panelAxis(tl.labs.alp, tl.labs.tbil);
+  $: ax1 = panelAxis(tl.labs.alt, tl.labs.ast, xMin, xMax);
+  $: ax2 = panelAxis(tl.labs.alp, tl.labs.tbil, xMin, xMax);
   $: y1s = logScale(ax1.domain, [yLab1 + hLab, yLab1]);
   $: y2s = logScale(ax2.domain, [yLab2 + hLab, yLab2]);
 
@@ -105,6 +159,7 @@
   });
   let tip = null; // { title, lines: [{ text, head?, kind?, muted? }] }
   function show(e, content) {
+    if (brush) return;
     tip = content;
     popperRef({
       getBoundingClientRect: () => ({ width: 0, height: 0, top: e.clientY, bottom: e.clientY, left: e.clientX, right: e.clientX })
@@ -205,16 +260,16 @@
   $: lipase = tl.pancreas.lipase;
   $: amylase = tl.pancreas.amylase;
   $: hasPancreasLabs = lipase.length + amylase.length > 0;
-  $: axP = panelAxis(lipase, amylase);
+  $: axP = panelAxis(lipase, amylase, xMin, xMax);
   $: yPs = logScale(axP.domain, [yPan + hPan, yPan]);
   function dxText(name, v) {
     if (typeof v !== 'number') return `${name}: no diagnosis record`;
     return v < 0 ? `${name}: diagnosed before ICI (day ${v})` : `${name}: diagnosed on day ${v}`;
   }
-  $: dxMarks = [{ name: 'Acute pancreatitis', day: tl.pancreas.pancreatitisDay }, { name: 'Cholangitis', day: tl.pancreas.cholangitisDay }].filter((m) => typeof m.day === 'number');
+  $: dxMarks = [{ name: 'Acute pancreatitis', day: tl.pancreas.pancreatitisDay }, { name: 'Cholangitis', day: tl.pancreas.cholangitisDay }].filter((m) => typeof m.day === 'number' && m.day >= xMin && m.day <= xMax);
 
   // ---- 간독성 약물 비율 (참고) ----
-  $: ratioDays = tl.ratios.filter((r) => inRange(r.day));
+  $: ratioDays = tl.ratios.filter((r) => r.day >= xMin && r.day <= xMax);
   $: ratioMax = Math.max(0.2, Math.ceil(Math.max(0, ...ratioDays.map((r) => Math.max(r.ratio ?? 0, r.cumRatio ?? 0))) * 5) / 5);
   $: yRs = linear([0, ratioMax], [yRatio + hRatio, yRatio]);
   $: cumPath = (() => {
@@ -241,8 +296,9 @@
     : '';
 </script>
 
+<svelte:window on:mousemove={onMove} on:mouseup={onUp} />
 <div class="fig-wrap" on:mouseleave={hide}>
-<svg viewBox="0 0 {W} {H}" width="100%" role="img" aria-label="Patient {tl.id}: ICI dosing and hepatotoxicity course"
+<svg bind:this={svgEl} on:mousedown={onDown} on:wheel|nonpassive={onWheel} viewBox="0 0 {W} {H}" width="100%" role="img" aria-label="Patient {tl.id}: ICI dosing and hepatotoxicity course"
      font-family="Arial,'Liberation Sans',Helvetica,sans-serif" fill={C.text}>
   <defs>
     <clipPath id="plot-clip"><rect x={x0 - 1} y="0" width={x1 - x0 + 2} height={H} /></clipPath>
@@ -250,11 +306,11 @@
 
   <!-- 상단: 발생일·종료 라벨. 두 줄(이름, 날짜)을 가운데 맞춤으로 각자의 세로선 위에 둔다.
        글자 스타일은 종료 사유와 상관없이 같고, 사망인지는 세로선 모양(진한 실선/얇은 회색선)으로 구분한다. -->
-  {#if tl.onsetDay != null}
+  {#if onsetVisible}
     <text x={onsetCx} y={LABEL_Y1} text-anchor="middle" font-size="13" font-weight="700" fill={C.text}>Onset</text>
     <text x={onsetCx} y={LABEL_Y2} text-anchor="middle" font-size="13" fill={C.muted}>(day {tl.onsetDay})</text>
   {/if}
-  {#if tl.endDay != null}
+  {#if endVisible}
     <text x={xEnd} y={LABEL_Y1} text-anchor="middle" font-size="13" font-weight="700" fill={C.text}>{endTop}</text>
     <text x={xEnd} y={LABEL_Y2} text-anchor="middle" font-size="13" fill={C.muted}>(day {tl.endDay})</text>
   {/if}
@@ -282,7 +338,7 @@
     </g>
   {/each}
 
-  <VLines {x} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yGrade - 6} y2={yLab1} />
+  <VLines {x} {xMin} {xMax} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yGrade - 6} y2={yLab1} />
 
   <!-- 3. ALT, AST -->
   {#each ax1.ticks as t}
@@ -312,7 +368,7 @@
     <line x1="110" x2="144" y1="0" y2="0" stroke="#5b6470" stroke-width="1.4" /><path d={tri(127, 0)} fill="#fff" stroke="#5b6470" />
     <text x="152" y="5">AST</text>
   </g>
-  <VLines {x} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yLab1} y2={yLab1 + hLab} />
+  <VLines {x} {xMin} {xMax} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yLab1} y2={yLab1 + hLab} />
 
   <!-- 4. ALP, 총빌리루빈 -->
   {#each ax2.ticks as t}
@@ -342,7 +398,7 @@
     <line x1="110" x2="144" y1="0" y2="0" stroke="#5b6470" stroke-width="1.4" /><path d={tri(127, 0)} fill="#fff" stroke="#5b6470" />
     <text x="152" y="5">Total bilirubin</text>
   </g>
-  <VLines {x} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yLab2} y2={yLab2 + hLab} />
+  <VLines {x} {xMin} {xMax} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yLab2} y2={yLab2 + hLab} />
   {#each ticks as t}
     <line x1={x(t)} x2={x(t)} y1={yLab2 + hLab} y2={yLab2 + hLab + 6} stroke={C.text} />
     <text x={x(t)} y={yLab2 + hLab + 24} text-anchor="middle" font-size="15">{t}</text>
@@ -385,7 +441,7 @@
     </g>
   {/if}
   <line x1={x0} x2={x1} y1={yComed + hComed} y2={yComed + hComed} stroke={C.text} />
-  <VLines {x} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yComed - 6} y2={yComed + hComed} />
+  <VLines {x} {xMin} {xMax} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yComed - 6} y2={yComed + hComed} />
   {#each ticks as t}
     <line x1={x(t)} x2={x(t)} y1={yComed + hComed} y2={yComed + hComed + 6} stroke={C.text} />
     <text x={x(t)} y={yComed + hComed + 20} text-anchor="middle" font-size="15">{t}</text>
@@ -420,9 +476,9 @@
       <text x={(x0 + x1) / 2} y={yPan + hPan / 2 + 4} text-anchor="middle" font-size="13" fill={C.muted} stroke="#fff" stroke-width="4" paint-order="stroke">No lipase / amylase results (no data)</text>
     {/if}
     {#each dxMarks as m}
-      {#if inRange(m.day)}<path d="M{x(m.day) - 6},{yPan - 2} L{x(m.day) + 6},{yPan - 2} L{x(m.day)},{yPan + 10} Z" fill={C.muted} on:mousemove={(e) => show(e, dxTip(m))} on:mouseleave={hide} />{/if}
+      <path d="M{x(m.day) - 6},{yPan - 2} L{x(m.day) + 6},{yPan - 2} L{x(m.day)},{yPan + 10} Z" fill={C.muted} on:mousemove={(e) => show(e, dxTip(m))} on:mouseleave={hide} />
     {/each}
-    <VLines {x} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yPan} y2={yPan + hPan} faded />
+    <VLines {x} {xMin} {xMax} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yPan} y2={yPan + hPan} faded />
     {#each ticks as t}<text x={x(t)} y={yPan + hPan + 18} text-anchor="middle" font-size="12" fill={C.muted}>{t}</text>{/each}
   </g>
 
@@ -454,7 +510,7 @@
       {/each}
       <path d={cumPath} fill="none" stroke="#6b7480" stroke-width="1.6" />
     </g>
-    <VLines {x} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yRatio} y2={yRatio + hRatio} faded />
+    <VLines {x} {xMin} {xMax} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yRatio} y2={yRatio + hRatio} faded />
     {#each ticks as t}<text x={x(t)} y={yRatio + hRatio + 18} text-anchor="middle" font-size="12" fill={C.muted}>{t}</text>{/each}
     <text x={(x0 + x1) / 2} y={yRatio + hRatio + 32} text-anchor="middle" font-size="13" fill={C.muted}>Days from first ICI dose</text>
   </g>
@@ -465,6 +521,10 @@
     <text x="14" y={yNote + 36}>ICIs are not counted; fluids and nutrition are included in the total. Unknown (grey) drugs are not counted as hepatotoxic, so the ratio may be lower than the true value.</text>
     <text x="14" y={yNote + 54}>"No record" does not mean negative or ruled out. Days are counted from the first ICI dose (day 0). Lab values are multiples of the upper limit of normal (ULN; log scale, thick grey line = ULN).</text>
   </g>
+  {#if brush && !brush.pan && brush.moved}
+    <rect x={Math.min(brush.a, brush.b)} y="0" width={Math.abs(brush.b - brush.a)} height={H}
+          fill="rgba(31, 95, 168, 0.12)" stroke="#1f5fa8" stroke-dasharray="4 3" pointer-events="none" />
+  {/if}
 </svg>
 
 {#if tip}
