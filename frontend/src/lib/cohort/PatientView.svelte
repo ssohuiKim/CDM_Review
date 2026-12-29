@@ -36,6 +36,7 @@
     const [, , w, hgt] = svg.getAttribute('viewBox').split(' ').map(Number);
     const clone = svg.cloneNode(true);
     clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    clone.querySelectorAll('foreignObject').forEach((e) => e.remove());
     clone.setAttribute('width', w);
     clone.setAttribute('height', hgt);
     const xml = new XMLSerializer().serializeToString(clone);
@@ -93,18 +94,22 @@
         <span class="g"><b style="background:{c}"></b>Grade {i}</span>
       {/each}
     </div>
-    <div class="controls">
-      <span class="lbl">Hepatotoxic drug definition (LiverTox)</span>
-      <label><input type="radio" bind:group={thresholdKey} value="main" /> {THRESHOLDS.main.label} <small>(primary analysis)</small></label>
-      <label><input type="radio" bind:group={thresholdKey} value="sensitivity" /> {THRESHOLDS.sensitivity.label} <small>(sensitivity analysis)</small></label>
-      {#if tl.domain.fullMin < -90}
+    {#if tl.domain.fullMin < -90}
+      <div class="controls">
         <label><input type="checkbox" bind:checked={fullRange} /> Show earlier than 90 days before the first dose</label>
-      {/if}
-    </div>
+      </div>
+    {/if}
   </div>
 
   <div class="figure" bind:this={figureHost}>
-    <PatientFigure {tl} {xMin} {xMax} thresholdLabel={THRESHOLDS[thresholdKey].label} />
+    <PatientFigure {tl} {xMin} {xMax} thresholdLabel={THRESHOLDS[thresholdKey].label}>
+      <!-- ALP / total bilirubin 그래프 바로 아래에 놓이는 간독성 약 기준 선택 -->
+      <div slot="definition" class="def">
+        <span class="lbl">Hepatotoxic drug definition (LiverTox)</span>
+        <label><input type="radio" bind:group={thresholdKey} value="main" /> {THRESHOLDS.main.label}</label>
+        <label><input type="radio" bind:group={thresholdKey} value="sensitivity" /> {THRESHOLDS.sensitivity.label} <small>(sensitivity analysis)</small></label>
+      </div>
+    </PatientFigure>
   </div>
 </div>
 
@@ -129,6 +134,11 @@
   .g { display: inline-flex; align-items: center; gap: 6px; font-size: 0.9rem; }
   .g b { width: 18px; height: 14px; display: inline-block; }
   .controls { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 0.9rem; }
+  .def { display: flex; align-items: center; gap: 14px; white-space: nowrap; }
+  .def .lbl { font-weight: 600; }
+  .def label { display: inline-flex; align-items: center; gap: 5px; margin: 0; cursor: pointer; }
+  .def small { color: #6b7480; }
+  .def input { margin: 0; }
   .controls .lbl { font-weight: 600; }
   .controls label { display: inline-flex; align-items: center; gap: 5px; margin: 0; cursor: pointer; }
   .controls small { color: #6b7480; }

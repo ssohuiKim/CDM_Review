@@ -20,7 +20,7 @@
   const CAT_LABEL = { hepatotoxic: 'Hepatotoxic', unknown: 'Unknown', not: 'Not hepatotoxic', fluid: 'Not queried' };
   const GRADE_NAMES = ['Grade 0', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4'];
 
-  const W = 1300, L = 265, R = 30;
+  const W = 1300, L = 265, R = 46; // 오른쪽 여백: 끝 세로선 위에 가운데 맞춤한 라벨의 오른쪽 절반이 들어갈 자리
   const x0 = L, x1 = W - R;
   const ROW = 22; // 병용약 한 줄의 높이 (막대 높이는 12)
 
@@ -28,23 +28,39 @@
   $: dayW = (x1 - x0) / (xMax - xMin);
   $: ticks = dayTicks(xMin, xMax);
   $: died = tl.header.endReason === 'DEATH';
-  $: endLabel = died ? `Death, day ${tl.endDay}` : `End of follow-up, day ${tl.endDay}`;
+  const END_TOP = { DEATH: 'Death', LAST_VISIT: 'Last visit', DATA_CUTOFF: 'Data cutoff' };
+  $: endTop = END_TOP[tl.header.endReason] ?? 'End';
+
+  // ---- 위쪽 라벨(발생일, 종료): 각자의 세로선 위에 가운데 맞춤으로 두 줄 ----
+  const LABEL_Y1 = 20, LABEL_Y2 = 35;
+  const textW = (top, bottom) => Math.max(top.length * 7.2, bottom.length * 6.4); // 13px 글자의 대략적인 폭
+  $: xOn = tl.onsetDay != null ? x(tl.onsetDay) : null;
+  $: xEnd = tl.endDay != null ? x(tl.endDay) : null;
+  $: wOn = textW('Onset', `(day ${tl.onsetDay})`);
+  $: wEnd = textW(endTop, `(day ${tl.endDay})`);
+  // 발생일과 끝이 가까워 두 라벨이 겹치게 되면 발생일 라벨만 왼쪽으로 민다
+  $: onsetCx = xOn != null && xEnd != null && xEnd - xOn < (wOn + wEnd) / 2 + 10 ? xEnd - (wOn + wEnd) / 2 - 10 : xOn;
 
   // ---- 세로 배치 ----
   $: iciRows = tl.ici.length;
   $: fluidRows = tl.fluids.length ? 1 : 0;
   $: nComed = tl.comed.length + fluidRows;
-  $: yGrade = 34;
+  $: yGrade = 48; // 위쪽 라벨 두 줄과 여백이 들어갈 자리
   $: yIci = yGrade + 34 + 12;
   $: yLab1 = yIci + iciRows * 34 + 14;
   $: hLab = 190;
   $: yLab2 = yLab1 + hLab + 14;
-  $: yLegend = yLab2 + hLab + 66; // 범례는 위쪽 축 숫자에서 떼어 아래 병용약 표에 붙인다
+  $: yDef = yLab2 + hLab + 45; // 'Hepatotoxic drug definition' 선택 줄 (ALP/빌리루빈 그래프 바로 아래)
+  $: hDef = 26;
+  $: yLegend = yLab2 + hLab + 90; // 범례는 선택 줄 아래, 병용약 표 바로 위
   $: yComed = yLegend + 16;
   $: hComed = Math.max(nComed, 1) * ROW;
   $: yPan = yComed + hComed + 76;
   $: hPan = 92;
   $: yRatio = yPan + hPan + 62;
+  // 참고 패널 두 개의 머리 줄(범례와 설명 글자)의 기준선: 패널 위쪽에서 이만큼 위. 값이 작을수록 아래 그래프에 가까워진다.
+  $: yPanHead = yPan - 10;
+  $: yRatioHead = yRatio - 10;
   $: hRatio = 100;
   $: yNote = yRatio + hRatio + 56;
   $: H = yNote + 80;
@@ -232,12 +248,15 @@
     <clipPath id="plot-clip"><rect x={x0 - 1} y="0" width={x1 - x0 + 2} height={H} /></clipPath>
   </defs>
 
-  <!-- 상단: 발생일·사망 표시 -->
+  <!-- 상단: 발생일·종료 라벨. 두 줄(이름, 날짜)을 가운데 맞춤으로 각자의 세로선 위에 둔다.
+       글자 스타일은 종료 사유와 상관없이 같고, 사망인지는 세로선 모양(진한 실선/얇은 회색선)으로 구분한다. -->
   {#if tl.onsetDay != null}
-    <text x={x(tl.onsetDay) - 6} y="16" text-anchor="end" font-size="16" font-weight="700">Onset, day {tl.onsetDay}</text>
+    <text x={onsetCx} y={LABEL_Y1} text-anchor="middle" font-size="13" font-weight="700" fill={C.text}>Onset</text>
+    <text x={onsetCx} y={LABEL_Y2} text-anchor="middle" font-size="13" fill={C.muted}>(day {tl.onsetDay})</text>
   {/if}
   {#if tl.endDay != null}
-    <text x={x(tl.endDay)} y="16" text-anchor="end" font-size="15" fill={died ? C.text : C.muted}>{endLabel}</text>
+    <text x={xEnd} y={LABEL_Y1} text-anchor="middle" font-size="13" font-weight="700" fill={C.text}>{endTop}</text>
+    <text x={xEnd} y={LABEL_Y2} text-anchor="middle" font-size="13" fill={C.muted}>(day {tl.endDay})</text>
   {/if}
 
   <!-- 1. 간독성 등급 -->
@@ -262,6 +281,8 @@
       {/each}
     </g>
   {/each}
+
+  <VLines {x} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yGrade - 6} y2={yLab1} />
 
   <!-- 3. ALT, AST -->
   {#each ax1.ticks as t}
@@ -327,6 +348,11 @@
     <text x={x(t)} y={yLab2 + hLab + 24} text-anchor="middle" font-size="15">{t}</text>
   {/each}
 
+  <!-- 간독성 약 기준 선택: 부모(PatientView)가 slot으로 채운다. foreignObject라서 그림과 같은 비율로 커지고 줄어든다. -->
+  <foreignObject x={x0} y={yDef} width={x1 - x0} height={hDef}>
+    <div class="def-host"><slot name="definition" /></div>
+  </foreignObject>
+
   <!-- 5. 병용약 -->
   <g font-size="14">
     {#each legend as it, i}
@@ -362,16 +388,16 @@
   <VLines {x} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yComed - 6} y2={yComed + hComed} />
   {#each ticks as t}
     <line x1={x(t)} x2={x(t)} y1={yComed + hComed} y2={yComed + hComed + 6} stroke={C.text} />
-    <text x={x(t)} y={yComed + hComed + 24} text-anchor="middle" font-size="15">{t}</text>
+    <text x={x(t)} y={yComed + hComed + 20} text-anchor="middle" font-size="15">{t}</text>
   {/each}
-  <text x={(x0 + x1) / 2} y={yComed + hComed + 46} text-anchor="middle" font-size="16">Days from first ICI dose</text>
+  <text x={(x0 + x1) / 2} y={yComed + hComed + 50} text-anchor="middle" font-size="16">Days from first ICI dose</text>
 
   <!-- 6. 참고: 췌장염·담관염 소견 (눈에 덜 띄게) -->
   <g opacity="0.8">
-    <text x={x1} y={yPan - 14} text-anchor="end" font-size="13" fill={C.muted}>
+    <text x={x1} y={yPanHead} text-anchor="end" font-size="13" fill={C.muted}>
       {dxText('Acute pancreatitis', tl.pancreas.pancreatitisDay)}  ·  {dxText('Cholangitis', tl.pancreas.cholangitisDay)}  ·  (▼ diagnosis day)
     </text>
-    <g font-size="13" fill={C.muted} transform="translate({x0 + 4},{yPan - 14})">
+    <g font-size="13" fill={C.muted} transform="translate({x0 + 4},{yPanHead})">
       <line x1="0" x2="26" y1="-4" y2="-4" stroke="#6b7480" /><circle cx="13" cy="-4" r="3" fill="#6b7480" /><text x="32" y="0">lipase</text>
       <line x1="90" x2="116" y1="-4" y2="-4" stroke="#9aa3ad" /><path d={tri(103, -4, 4)} fill="#fff" stroke="#9aa3ad" /><text x="122" y="0">amylase</text>
     </g>
@@ -402,8 +428,8 @@
 
   <!-- 7. 참고: 간독성 약물 비율 -->
   <g opacity="0.8">
-    <text x={x1} y={yRatio - 14} text-anchor="end" font-size="13" fill={C.muted}>{preText}</text>
-    <g font-size="13" fill={C.muted} transform="translate({x0 + 4},{yRatio - 14})">
+    <text x={x1} y={yRatioHead} text-anchor="end" font-size="13" fill={C.muted}>{preText}</text>
+    <g font-size="13" fill={C.muted} transform="translate({x0 + 4},{yRatioHead})">
       <rect x="0" y="-11" width="20" height="12" fill="#dfe3e8" /><text x="26" y="0">Daily</text>
       <line x1="70" x2="96" y1="-5" y2="-5" stroke="#6b7480" stroke-width="1.5" /><text x="102" y="0">7-day cumulative</text>
       <line x1="235" x2="261" y1="-5" y2="-5" stroke={C.muted} stroke-dasharray="1 3" stroke-width="2" /><text x="267" y="0">No co-medication (not computable)</text>
@@ -430,7 +456,7 @@
     </g>
     <VLines {x} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yRatio} y2={yRatio + hRatio} faded />
     {#each ticks as t}<text x={x(t)} y={yRatio + hRatio + 18} text-anchor="middle" font-size="12" fill={C.muted}>{t}</text>{/each}
-    <text x={(x0 + x1) / 2} y={yRatio + hRatio + 38} text-anchor="middle" font-size="13" fill={C.muted}>Days from first ICI dose</text>
+    <text x={(x0 + x1) / 2} y={yRatio + hRatio + 32} text-anchor="middle" font-size="13" fill={C.muted}>Days from first ICI dose</text>
   </g>
 
   <g font-size="12.5" fill={C.muted}>
@@ -453,6 +479,7 @@
 
 <style>
   .fig-wrap { position: relative; }
+  .def-host { height: 100%; display: flex; align-items: center; font-size: 14px; color: #1f2933; }
   .tooltip {
     position: fixed; z-index: 1000; pointer-events: none;
     max-width: 340px; padding: 8px 11px; border-radius: 6px;
