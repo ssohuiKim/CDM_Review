@@ -14,6 +14,7 @@
 	import { cohort, loadCohort } from '$lib/cohort/store.js';
 	import PatientView from '$lib/cohort/PatientView.svelte';
 	import { inferCodeIngredients } from '$lib/cohort/codeProducts.js';
+	import RucamPanel from '$lib/rucam/RucamPanel.svelte';
 	// Literature Assistant 컴포넌트
 	import CircularAssistantButton from '../../lib/literatureAssistant/CircularAssistantButton.svelte';
 	import LiteratureAssistant from '../../lib/literatureAssistant/LiteratureAssistant.svelte';
@@ -939,11 +940,15 @@
 				<!-- 오른쪽 Survey 영역 -->
 				<div class="survey">
 					{#if useCohort}
-						<div class="rucam-placeholder">
-							<h4>RUCAM assessment</h4>
-							<p>The 7-item RUCAM assessment will appear in this panel.</p>
-							<p class="note">Everything on this page is processed in your browser only. No patient data is sent to a server.</p>
-						</div>
+						{#if selectedPatient !== null && cohortById.has(selectedPatient) && livertox}
+							<RucamPanel patient={cohortById.get(selectedPatient)} {livertox} {codeIngredients} />
+						{:else}
+							<div class="rucam-placeholder">
+								<h4>RUCAM causality assessment</h4>
+								<p>Select a patient to start the assessment.</p>
+								<p class="note">Everything on this page is processed in your browser only. No patient data is sent to a server.</p>
+							</div>
+						{/if}
 					{:else if legacyMode}
 						<Survey bind:this={surveyRef} {selectedPatient} {patientData} />
 					{/if}

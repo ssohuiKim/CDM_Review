@@ -168,30 +168,20 @@
   const hide = () => (tip = null);
 
   const GR = (g) => (g === 'X' ? 'X (unknown)' : g);
-  const rangeText = (r) => (r[0] === r[1] ? `Day ${r[0]}` : `Days ${r[0]} to ${r[1]} (${r[1] - r[0] + 1} days)`);
-  const MAX_LINES = 12;
-
-  /** 사용 기간 줄들. 발생일과의 관계도 함께 적는다. */
-  function usageLines(ranges) {
-    const total = ranges.reduce((n, r) => n + (r[1] - r[0] + 1), 0);
-    const lines = [{ head: true, text: `Period of use (${total} days in total)` }];
-    ranges.slice(0, MAX_LINES).forEach((r) => lines.push({ text: rangeText(r) }));
-    if (ranges.length > MAX_LINES) lines.push({ muted: true, text: `+${ranges.length - MAX_LINES} more periods` });
+  // 마우스가 올라간 날짜. 하루는 x(day) ~ x(day + 1) 폭으로 그려지므로 내림하고, 그 막대의 범위 안으로 제한한다.
+  function hoveredDay(e, r) {
+    const day = Math.floor(dayAt(toVbX(e.clientX)));
+    return Math.min(r[1], Math.max(r[0], day));
+  }
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  /** 그 날이 발생일 기준 어디인지 */
+  function dayLines(day) {
     const on = tl.onsetDay;
-    if (on != null) {
-      if (ranges.some((r) => r[0] <= on && on <= r[1])) lines.push({ kind: 'onset', text: `In use on the onset day (day ${on})` });
-      else {
-        const before = ranges.filter((r) => r[1] < on);
-        if (before.length) {
-          const gap = on - Math.max(...before.map((r) => r[1]));
-          lines.push({ kind: 'onset', text: `Last used ${gap} day${gap === 1 ? '' : 's'} before onset` });
-        } else lines.push({ muted: true, text: 'Started after onset' });
-      }
-    }
-    return lines;
+    const rel = on == null ? null : day === on ? 'The onset day' : day < on ? `${plural(on - day, 'day')} before onset` : `${plural(day - on, 'day')} after onset`;
+    return [{ head: true, text: `Day ${day}` }, ...(rel ? [{ kind: 'onset', text: rel }] : [])];
   }
 
-  function drugTip(d) {
+  function drugTip(d, day) {
     const lines = [];
     const hd = d.highDose ? ' [HD]' : '';
     lines.push({ kind: d.category, text: `${CAT_LABEL[d.category]}${d.category === 'unknown' && !d.parts.length ? '' : ` · LiverTox ${GR(d.grade)}${hd}`}` });
@@ -209,17 +199,18 @@
         lines.push({ muted: true, text: 'Estimated ingredients are not used for classification or ratios' });
       }
     }
-    return { title: d.name, lines: [...lines, ...usageLines(d.ranges)] };
+    return { title: d.name, lines: [...lines, ...dayLines(day)] };
   }
 
-  function fluidTip() {
-    const names = tl.fluids.map((f) => f.name);
+  function fluidTip(day) {
+    const given = tl.fluids.filter((f) => f.ranges.some(([a, b]) => a <= day && day <= b)).map((f) => f.name);
     return {
-      title: `Fluids, nutrition, vitamins (${names.length})`,
+      title: 'Fluids, nutrition, vitamins',
       lines: [
-        { kind: 'fluid', text: 'Not looked up in LiverTox' },
-        ...names.slice(0, 18).map((n) => ({ text: n })),
-        ...(names.length > 18 ? [{ muted: true, text: `+${names.length - 18} more` }] : [])
+        { kind: 'fluid', text: `Not looked up in LiverTox. ${given.length} of ${tl.fluids.length} given on this day.` },
+        ...given.slice(0, 18).map((n) => ({ text: n })),
+        ...(given.length > 18 ? [{ muted: true, text: `+${given.length - 18} more` }] : []),
+        ...dayLines(day)
       ]
     };
   }
@@ -426,7 +417,7 @@
     </text>
     <g clip-path="url(#plot-clip)">
       {#each d.ranges as r}
-        <rect x={barX(r[0])} y={cy - 6} width={barW(r[0], r[1])} height="12" fill={C[d.category]} on:mousemove={(e) => show(e, drugTip(d))} on:mouseleave={hide} />
+        <rect x={barX(r[0])} y={cy - 6} width={barW(r[0], r[1])} height="12" fill={C[d.category]} on:mousemove={(e) => show(e, drugTip(d, hoveredDay(e, r)))} on:mouseleave={hide} />
       {/each}
     </g>
   {/each}
@@ -435,7 +426,7 @@
     <text x={x0 - 10} y={cy + 5} text-anchor="end" font-size="14" fill="#7d6b3d">Fluids, nutrition ({tl.fluids.length})</text>
     <g clip-path="url(#plot-clip)">
       {#each fluidRanges as r}
-        <rect x={barX(r[0])} y={cy - 6} width={barW(r[0], r[1])} height="12" fill={C.fluid} on:mousemove={(e) => show(e, fluidTip())} on:mouseleave={hide} />
+        <rect x={barX(r[0])} y={cy - 6} width={barW(r[0], r[1])} height="12" fill={C.fluid} on:mousemove={(e) => show(e, fluidTip(hoveredDay(e, r)))} on:mouseleave={hide} />
       {/each}
     </g>
   {/if}

@@ -5,6 +5,7 @@
   import { createLookup, THRESHOLDS } from './livertox.js';
   import { buildTimeline } from './timeline.js';
   import PatientFigure from './PatientFigure.svelte';
+  import EvidenceTables from '../rucam/EvidenceTables.svelte';
 
   const { saveAs } = pkg;
 
@@ -138,6 +139,8 @@
       </div>
     </PatientFigure>
   </div>
+
+  <EvidenceTables fields={patient.fields} />
 </div>
 
 <style>
