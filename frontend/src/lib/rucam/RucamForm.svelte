@@ -189,15 +189,15 @@
         {/if}
 
         {#if st.cannotJudge}
-          <p class="locked-note">"Cannot judge" is checked: this item scores 0. You can still pick an answer. It is saved with the item but not scored while the box is checked.</p>
+          <p class="locked-note">"Cannot judge" is checked: this item scores 0 and the answer options are locked. Uncheck it to choose an answer.</p>
         {/if}
 
         <!-- 1, 2, 6, 7: 하나 고르기 -->
         {#if ['1', '2', '6', '7'].includes(id)}
           <div class="opts" class:locked={st.confirmed}>
             {#each options[id] as o}
-              <label class:picked={st.optionId === o.id} class:dim={st.cannotJudge}>
-                <input type="radio" name="{versionId}-{id}" checked={st.optionId === o.id} disabled={st.confirmed} on:change={() => choose(id, o.id)} />
+              <label class:picked={st.optionId === o.id && !st.cannotJudge}>
+                <input type="radio" name="{versionId}-{id}" checked={st.optionId === o.id && !st.cannotJudge} disabled={st.confirmed || st.cannotJudge} on:change={() => choose(id, o.id)} />
                 <span class="sc">{fmt(o.score)}</span><span>{o.label}</span>
               </label>
             {/each}
@@ -216,8 +216,8 @@
               {#each prefilled[part].alerts as line}<p class="alert">{line}</p>{/each}
               <div class="opts" class:locked={st.confirmed}>
                 {#each options[part] as o}
-                  <label class:picked={items[part].optionId === o.id} class:dim={st.cannotJudge}>
-                    <input type="radio" name="{versionId}-{part}" checked={items[part].optionId === o.id} disabled={st.confirmed} on:change={() => choose(part, o.id)} />
+                  <label class:picked={items[part].optionId === o.id && !st.cannotJudge}>
+                    <input type="radio" name="{versionId}-{part}" checked={items[part].optionId === o.id && !st.cannotJudge} disabled={st.confirmed || st.cannotJudge} on:change={() => choose(part, o.id)} />
                     <span class="sc">{fmt(o.score)}</span><span>{o.label}</span>
                   </label>
                 {/each}
@@ -236,7 +236,7 @@
                 <div class="drug">
                   <div class="dn" title={d.name}>{d.label}</div>
                   <div class="dm"><span class="dot {d.category}"></span>{DRUG_LABEL[d.category]}{#if d.grade && d.grade !== 'Not in list'} · LiverTox {d.grade}{/if} · days {dayText(d)} (last use {lastText(d)})</div>
-                  <select value={st.drugs[d.name] ?? 0} disabled={st.confirmed} on:change={(e) => setDrug(d.name, Number(e.target.value))}>
+                  <select value={st.drugs[d.name] ?? 0} disabled={st.confirmed || st.cannotJudge} on:change={(e) => setDrug(d.name, Number(e.target.value))}>
                     <option value={0}>Not involved (0)</option>
                     <option value={-1}>−1</option>
                     <option value={-2}>−2</option>
@@ -252,7 +252,7 @@
           <div class="opts">
             {#each options['4'] as o}<p class="legend"><span class="sc">{fmt(o.score)}</span>{o.label}</p>{/each}
           </div>
-          <label class="chk"><input type="checkbox" checked={st.touched} disabled={st.confirmed} on:change={(e) => toggleTouched(e.target.checked)} /> I reviewed all co-medications</label>
+          <label class="chk"><input type="checkbox" checked={st.touched} disabled={st.confirmed || st.cannotJudge} on:change={(e) => toggleTouched(e.target.checked)} /> I reviewed all co-medications</label>
           <p class="score-line">Item score: <strong>{fmt(scoreOf(versionId, '4', st))}</strong> (lowest score among the drugs you rated)</p>
         {/if}
 
@@ -265,7 +265,7 @@
               <div class="cause">
                 <div class="cn">{c.label}</div>
                 {#each ev.lines as l}<div class="ce" class:none={!l.recorded}>{l.label}: {l.text}</div>{/each}
-                <select value={st.causes[c.id] ?? ''} disabled={st.confirmed} on:change={(e) => setCause(c.id, e.target.value)}>
+                <select value={st.causes[c.id] ?? ''} disabled={st.confirmed || st.cannotJudge} on:change={(e) => setCause(c.id, e.target.value)}>
                   <option value="">Select…</option>
                   {#each JUDGEMENTS as j}<option value={j.id}>{j.label}</option>{/each}
                 </select>
@@ -278,13 +278,13 @@
               Suggested from your judgements: <strong>{fmt(options['5'].find((o) => o.id === suggestion.optionId).score)}</strong>
               ({suggestion.g1} of {suggestion.n1} group I and {suggestion.g2} of {suggestion.n2} group II ruled out).
               {#if suggestion.suspected}A cause is marked "Suspected": consider −3 if an alternative cause is highly probable.{/if}
-              <button type="button" class="link" disabled={st.confirmed} on:click={useSuggestion}>Use suggestion</button>
+              <button type="button" class="link" disabled={st.confirmed || st.cannotJudge} on:click={useSuggestion}>Use suggestion</button>
             </p>
           {/if}
           <div class="opts" class:locked={st.confirmed}>
             {#each options['5'] as o}
-              <label class:picked={st.optionId === o.id} class:dim={st.cannotJudge}>
-                <input type="radio" name="{versionId}-5" checked={st.optionId === o.id} disabled={st.confirmed} on:change={() => choose('5', o.id)} />
+              <label class:picked={st.optionId === o.id && !st.cannotJudge}>
+                <input type="radio" name="{versionId}-5" checked={st.optionId === o.id && !st.cannotJudge} disabled={st.confirmed || st.cannotJudge} on:change={() => choose('5', o.id)} />
                 <span class="sc">{fmt(o.score)}</span><span>{o.label}</span>
               </label>
             {/each}
@@ -355,7 +355,6 @@
   .opts { margin: 6px 0; display: flex; flex-direction: column; gap: 3px; }
   .opts label { display: flex; gap: 6px; align-items: flex-start; padding: 4px 6px; border: 1px solid transparent; border-radius: 5px; cursor: pointer; margin: 0; line-height: 1.3; }
   .opts label.picked { background: #eef4ff; border-color: #b9cdf5; }
-  .opts label.picked.dim { background: #f4f6f8; border-color: #d5dbe2; border-style: dashed; }
   .opts.locked label { cursor: default; }
   .opts input { margin-top: 2px; flex-shrink: 0; }
   .sc { display: inline-block; min-width: 26px; font-weight: 700; color: #1d4ed8; }
