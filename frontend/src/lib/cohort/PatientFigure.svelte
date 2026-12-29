@@ -417,13 +417,13 @@
       <text x={lx + 38} y={yLegend}>{it.text}<tspan dx="8" fill={C.muted}>{it.n}</tspan></text>
     {/each}
   </g>
+  <!-- 약 상세 팝업은 투여한 날(막대) 위에서만 뜬다. 약 이름과 막대 사이의 빈 곳에는 뜨지 않는다. -->
   {#each tl.comed as d, i}
     {@const cy = yComed + i * ROW + ROW / 2}
     <line x1={x0} x2={x1} y1={cy + ROW / 2} y2={cy + ROW / 2} stroke="#f0f2f5" />
     <text x={x0 - 10} y={cy + 5} text-anchor="end" font-size="14" fill={d.category === 'unknown' ? '#2f3a46' : C[d.category]}>
       {trunc(d.label)}
     </text>
-    <rect x="0" y={cy - ROW / 2} width={x0 - 4} height={ROW} fill="transparent" on:mousemove={(e) => show(e, drugTip(d))} on:mouseleave={hide} />
     <g clip-path="url(#plot-clip)">
       {#each d.ranges as r}
         <rect x={barX(r[0])} y={cy - 6} width={barW(r[0], r[1])} height="12" fill={C[d.category]} on:mousemove={(e) => show(e, drugTip(d))} on:mouseleave={hide} />
@@ -433,7 +433,6 @@
   {#if tl.fluids.length}
     {@const cy = yComed + tl.comed.length * ROW + ROW / 2}
     <text x={x0 - 10} y={cy + 5} text-anchor="end" font-size="14" fill="#7d6b3d">Fluids, nutrition ({tl.fluids.length})</text>
-    <rect x="0" y={cy - ROW / 2} width={x0 - 4} height={ROW} fill="transparent" on:mousemove={(e) => show(e, fluidTip())} on:mouseleave={hide} />
     <g clip-path="url(#plot-clip)">
       {#each fluidRanges as r}
         <rect x={barX(r[0])} y={cy - 6} width={barW(r[0], r[1])} height="12" fill={C.fluid} on:mousemove={(e) => show(e, fluidTip())} on:mouseleave={hide} />
