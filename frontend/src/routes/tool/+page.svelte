@@ -50,111 +50,22 @@ cd CDM_Review/frontend
 npm install`}</code>
       </El>
 
-      <!-- Step 2: Change AI Model -->
-      <El row tag="h3" style="margin-top: 30px; color: #2563eb; font-size: 18px;">🤖 Step 2: Changing the AI Model</El>
-      <El row tag="p" style="font-size: 15px; color: #333; margin-top: 10px; line-height: 1.8;">
-        DILI-Assist uses <strong>Ollama with Gemma 3 12B model</strong> for Naranjo Algorithm AI analysis by default. You can customize the model and provider:
-      </El>
-
-      <El row tag="p" style="font-size: 15px; color: #333; margin-top: 15px; line-height: 1.8;">
-        <strong>2.1 Locate Configuration Files</strong>
-      </El>
-      <El row tag="p" style="font-size: 15px; color: #333; margin-top: 5px; line-height: 1.8;">
-        The AI system is split into two components:
-      </El>
-      <El row tag="ul" style="font-size: 15px; color: #333; margin-top: 5px; margin-left: 20px; line-height: 1.8;">
-        <li><strong>LLM Configuration (model, endpoint, parameters):</strong> <code>frontend/src/lib/ollama/config.js</code></li>
-        <li><strong>Prompt (system instructions, reasoning logic):</strong> <code>frontend/src/lib/ollama/OllamaClient.js</code> (see <code>SYSTEM_PROMPT</code> constant)</li>
-      </El>
-      <El row tag="p" style="font-size: 15px; color: #333; margin-top: 10px; line-height: 1.8;">
-        To customize the AI model, modify <code>config.js</code>. To adjust how the AI analyzes patient data, edit the <code>SYSTEM_PROMPT</code> in <code>OllamaClient.js</code>.
-      </El>
-
-      <El row tag="p" style="font-size: 15px; color: #333; margin-top: 15px; line-height: 1.8;">
-        <strong>2.2 Current Configuration (Default)</strong>
-      </El>
-      <El row tag="p" style="font-size: 15px; color: #333; margin-top: 5px; line-height: 1.8;">
-        The default configuration in <code>frontend/src/lib/ollama/config.js</code>:
-      </El>
-      <El row tag="pre" style="background-color: #f8fafc; padding: 15px; border-radius: 6px; overflow-x: auto; margin-top: 10px;">
-        <code style="font-family: monospace; font-size: 14px; color: #1e293b;">{`export const OLLAMA_CONFIG = {
-  useMockAI: false,          // Set to true for testing without Ollama
-  useProxy: true,            // Use SvelteKit proxy to avoid CORS
-  proxyEndpoint: '/api/ollama',
-  endpoint: 'http://localhost:11434',
-  model: 'gemma3:12b',       // Ollama model name
-  temperature: 0.7,
-  maxTokens: 2000,
-  timeout: 300000            // 5 minutes
-}`}</code>
-      </El>
-
-      <El row tag="p" style="font-size: 15px; color: #333; margin-top: 15px; line-height: 1.8;">
-        <strong>2.3 Changing to a Different Ollama Model</strong>
-      </El>
-      <El row tag="p" style="font-size: 15px; color: #333; margin-top: 5px; line-height: 1.8;">
-        To use a different Ollama model, edit the <code>model</code> field:
-      </El>
-      <El row tag="pre" style="background-color: #f8fafc; padding: 15px; border-radius: 6px; overflow-x: auto; margin-top: 10px;">
-        <code style="font-family: monospace; font-size: 14px; color: #1e293b;">{`// Examples of other Ollama models:
-model: 'llama3:8b',        // Meta Llama 3 8B
-model: 'mistral:7b',       // Mistral 7B
-model: 'qwen2.5:14b',      // Qwen 2.5 14B
-model: 'phi3:14b',         // Microsoft Phi-3 14B`}</code>
-      </El>
-
-      <El row tag="p" style="font-size: 15px; color: #333; margin-top: 15px; line-height: 1.8;">
-        <strong>2.4 Installing Ollama and Models</strong>
-      </El>
-      <El row tag="p" style="font-size: 15px; color: #333; margin-top: 5px; line-height: 1.8;">
-        First, install Ollama on your server:
-      </El>
-      <El row tag="pre" style="background-color: #f8fafc; padding: 15px; border-radius: 6px; overflow-x: auto; margin-top: 10px;">
-        <code style="font-family: monospace; font-size: 14px; color: #1e293b;">{`# Install Ollama (Linux/macOS)
-curl -fsSL https://ollama.com/install.sh | sh
-
-# Pull the Gemma 3 12B model
-ollama pull gemma3:12b
-
-# Start Ollama service
-ollama serve`}</code>
-      </El>
-
-      <El row tag="p" style="font-size: 15px; color: #333; margin-top: 15px; line-height: 1.8;">
-        <strong>2.5 Alternative: Using Cloud AI APIs (Advanced)</strong>
-      </El>
-      <El row tag="p" style="font-size: 15px; color: #333; margin-top: 5px; line-height: 1.8;">
-        If you prefer cloud-based AI instead of Ollama, you'll need to modify the code to support different API formats:
-      </El>
-      <El row tag="ul" style="font-size: 15px; color: #333; margin-top: 5px; margin-left: 20px; line-height: 1.8;">
-        <li><strong>OpenAI GPT-4:</strong> Modify <code>NaranjoWorkerManager.js</code> to use OpenAI API</li>
-        <li><strong>Anthropic Claude:</strong> Requires API format changes for Claude's message structure</li>
-        <li><strong>Google Gemini:</strong> Use Google AI Studio API endpoint</li>
-      </El>
-
-      <El row tag="p" style="font-size: 15px; color: #333; margin-top: 15px; line-height: 1.8;">
-        <strong>⚠️ Important Notes:</strong>
-      </El>
-      <El row tag="ul" style="font-size: 15px; color: #333; margin-top: 5px; margin-left: 20px; line-height: 1.8;">
-        <li>Ollama runs locally, so patient data stays on your server (privacy-preserving)</li>
-        <li>Ensure Ollama service is running before starting the application</li>
-        <li>Larger models (12B+) require significant RAM (16GB+ recommended)</li>
-        <li>If using cloud APIs, ensure compliance with HIPAA/data privacy regulations</li>
-      </El>
-
-      <!-- Step 3: Data Processing -->
-      <El row tag="h3" style="margin-top: 30px; color: #2563eb; font-size: 18px;">📊 Step 3: Customize Data Processing</El>
+      <!-- Step 2: Data Processing -->
+      <El row tag="h3" style="margin-top: 30px; color: #2563eb; font-size: 18px;">📊 Step 2: Customize Data Processing</El>
       <El row tag="p" style="font-size: 15px; color: #333; margin-top: 10px; line-height: 1.8;">
         To modify how data is processed or add custom column mappings:
       </El>
       <El row tag="ul" style="font-size: 15px; color: #333; margin-top: 5px; margin-left: 20px; line-height: 1.8;">
         <li><strong>File format detection:</strong> <code>frontend/src/lib/fileFormatDetector.js</code></li>
         <li><strong>ICI drug list:</strong> Edit ICI_LIST array in <code>DrugChart.svelte</code></li>
-        <li><strong>Naranjo scoring logic:</strong> <code>frontend/src/lib/survey.svelte</code></li>
+        <li><strong>RUCAM questions and scoring:</strong> <code>frontend/src/lib/rucam/criteria.js</code> (items, scores, categories)</li>
+        <li><strong>RUCAM auto-fill rules:</strong> <code>frontend/src/lib/rucam/prefill.js</code></li>
+        <li><strong>"Using AI" (items 4, 5, 7):</strong> <code>frontend/src/lib/rucam/llm.js</code>. Asks the Ollama model installed on your own computer. Nothing is sent to a server.</li>
+        <li><strong>LiverTox grades:</strong> <code>frontend/static/livertox_grades.json</code>, built from the NIH master list by <code>scripts/build_livertox_json.py</code></li>
       </El>
 
-      <!-- Step 4: Build and Deploy -->
-      <El row tag="h3" style="margin-top: 30px; color: #2563eb; font-size: 18px;">🚀 Step 4: Build and Deploy</El>
+      <!-- Step 3: Build and Deploy -->
+      <El row tag="h3" style="margin-top: 30px; color: #2563eb; font-size: 18px;">🚀 Step 3: Build and Deploy</El>
       <El row tag="p" style="font-size: 15px; color: #333; margin-top: 10px; line-height: 1.8;">
         After customization, build and deploy your application:
       </El>
@@ -218,20 +129,9 @@ docker compose up --build -d
         <li><strong>Split your data:</strong> Process patients in smaller groups instead of all at once</li>
       </El>
 
-      <El row tag="h3" style="margin-top: 25px; color: #2563eb; font-size: 18px;">Q4. AI analysis is not responding or showing errors.</El>
+      <El row tag="h3" style="margin-top: 25px; color: #2563eb; font-size: 18px;">Q4. Can I use this tool offline?</El>
       <El row tag="p" style="font-size: 15px; color: #333; margin-top: 10px; line-height: 1.8;">
-        AI features require an active internet connection and API access:
-      </El>
-      <El row tag="ul" style="font-size: 15px; color: #333; margin-top: 5px; margin-left: 20px; line-height: 1.8;">
-        <li>Check your internet connection</li>
-        <li>Verify that the AI service API is configured (see Customization section above)</li>
-        <li>Check browser console (F12) for specific error messages</li>
-        <li>Note that some corporate firewalls may block API requests</li>
-      </El>
-
-      <El row tag="h3" style="margin-top: 25px; color: #2563eb; font-size: 18px;">Q5. Can I use this tool offline?</El>
-      <El row tag="p" style="font-size: 15px; color: #333; margin-top: 10px; line-height: 1.8;">
-        Yes, partially. The core data visualization and Naranjo scoring work completely offline since all processing happens in your browser using DuckDB-wasm. However, AI analysis and PubMed literature search require internet connectivity.
+        Yes, mostly. The patient charts and the RUCAM assessment work without internet access once the page is loaded, since all processing happens in your browser and nothing is sent to a server. Only the PubMed literature search requires internet connectivity. The optional "Using AI" button needs Ollama running on your own computer, not internet access.
       </El>
 
       <Divider style="margin-top: 40px; margin-bottom: 40px;" />

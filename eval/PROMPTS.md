@@ -5,7 +5,7 @@
 
 | 이름 | 모델이 받는 것 | 모델이 하는 일 | 생성 위치 |
 |---|---|---|---|
-| **A** (현재 사이트) | 숫자 + 규칙 + **코드의 판정** | 판정을 옮겨 적음 | `frontend/src/lib/ollama/OllamaClient.js` `createNaranjoPrompt` |
+| **A** (제거 전 사이트) | 숫자 + 규칙 + **코드의 판정** | 판정을 옮겨 적음 | `eval/lib/site_ai/OllamaClient.js` (사이트에서 제거하기 전 복사본) `createNaranjoPrompt` |
 | **B1** | 숫자 + 규칙 (판정만 삭제) | 규칙을 직접 적용 | A의 프롬프트에 `eval/lib/stripVerdicts.mjs` 적용 (`--strip=verdicts`) |
 | **B3** | 질문 + 원자료 타임라인 (규칙·창·거리·판정 없음) | 정의부터 스스로 적용 | `eval/lib/promptB3.mjs` (`--prompt=b3`) |
 

@@ -1,17 +1,19 @@
 // 마스터 파일로 미리 채울 수 있는 항목의 점수와 근거. 규칙은 '미리 채울 값' 시트를 따른다.
 // 점수까지 채우는 항목: 1번(시간), 2번(중단 후 경과), 3번 중 나이·임신, 6번, 7번 중 재투여가 없는 경우, 4번 중 병용약이 없는 경우.
 // 근거만 보여 주고 평가자가 정하는 항목: 3번 중 음주, 4번 병용약, 5번 대체 원인.
-import { VERSIONS, versionForInjury } from './criteria.js';
+import { VERSIONS, versionForInjury, optionsFor } from './criteria.js';
 import { show } from './evidence.js';
+import { maskingUse, dechallengeWindow } from './steroids.js';
 
 const num = (v) => typeof v === 'number';
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /**
+ * @param {{comed?: object[]}} [ctx] 병용약 목록(ranges 포함). 2번에서 스테로이드·UDCA 사용을 찾는 데 쓴다.
  * @returns {Record<string, {optionId: string|null, basis: string[], alerts: string[]}>}
  *   optionId가 null이면 미리 채우지 않는다. basis는 근거, alerts는 평가자가 확인할 점.
  */
-export function prefill(fields, versionId) {
+export function prefill(fields, versionId, ctx = {}) {
   const v = VERSIONS[versionId];
   const matches = versionForInjury(fields.injury_type) === versionId; // 2번과 7번은 이 환자의 유형과 같은 버전에서만 채울 수 있다
   const f = fields;
@@ -54,7 +56,7 @@ export function prefill(fields, versionId) {
     if (!matches) {
       alerts.push(`Not filled automatically: the data were prepared with ${f.r2_test} for this ${f.injury_type.toLowerCase()} injury, but this version scores ${v.test}.`);
     } else if (versionId === 'hepatocellular') {
-      if (num(days)) optionId = days <= 8 ? '2_h3' : days <= 30 ? '2_h2' : '2_h0';
+      if (num(days)) optionId = days <= 8 ? '2_h3' : days <= 30 ? '2_h2' : '2_h0b';
       else if (days === '자료없음') optionId = '2_h0';
       else alerts.push('ALT never fell by 50%. Check whether a test 30 days later exists (0 points) and whether ALT rose again (−2 points).');
     } else {
@@ -62,6 +64,16 @@ export function prefill(fields, versionId) {
       else if (num(f.r2_fall_pct_180d) && f.r2_fall_pct_180d > 0) optionId = '2_c1';
       else optionId = '2_c0';
       if (matches) alerts.push('Check whether the level stayed the same or rose, and whether the drug was given again.');
+    }
+    // 논문 5.3.2: 수치가 떨어진 기간에 스테로이드나 UDCA를 썼다면 자연 경과를 알 수 없어 0점만 줄 수 있다.
+    const win = typeof f.r2_peak_day === 'number' ? dechallengeWindow(f, v.test === 'ALT' ? 30 : 180) : null;
+    const masking = matches && win ? maskingUse(ctx.comed, win.from, win.to) : [];
+    if (masking.length) {
+      const list = masking.map((m) => `${m.label} (days ${m.first} to ${m.last})`).join(', ');
+      basis.push(`Steroid or UDCA between the peak (day ${win.from}) and day ${win.to}: ${list}`);
+      if (optionId) basis.push(`The enzyme fall alone would give: ${optionsFor(versionId)['2'].find((o) => o.id === optionId)?.label}`);
+      optionId = versionId === 'hepatocellular' ? '2_h0' : '2_c0';
+      alerts.push('Steroid or UDCA was given while the level fell. The RUCAM scoring system allows only 0 points here ("No information"), so 0 was filled. The route (oral, inhaled, topical) is not in the data. If it was not systemic, you can change the answer and give the reason.');
     }
     out['2'] = { optionId, basis, alerts };
   }
@@ -82,7 +94,7 @@ export function prefill(fields, versionId) {
   out['4'] = {
     optionId: f.r4_n_comed === 0 ? '4_0' : null,
     basis: [`${plural(f.r4_n_comed, 'drug')} in the 90 days before onset (plus ${f.r4_n_fluid} fluid/nutrition products, not looked up)`],
-    alerts: f.r4_n_comed === 0 ? [] : ['Score each drug that could be involved. The item score is the lowest one.']
+    alerts: f.r4_n_comed === 0 ? [] : ['Open the co-medication list (grades and dates of use), then choose the row that fits. Nothing is filled automatically.']
   };
 
   // ---- 5. 대체 원인 (미리 채우지 않는다. 기록 없음은 배제가 아니다) ----

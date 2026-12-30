@@ -1,4 +1,5 @@
-// 평가용 실행기: 사이트와 같은 코드(patientFacts.js + OllamaClient/WhoUmcClient)로 환자별 AI 답변을 받는다.
+// 평가용 실행기: 사이트에 있던 코드(patientFacts.js + OllamaClient/WhoUmcClient)로 환자별 AI 답변을 받는다.
+// OllamaClient/WhoUmcClient는 사이트에서 제거되어 eval/lib/site_ai/ 에 복사본이 있다 (README 참고).
 // 사용: node run_llm.mjs --survey=naranjo --patients=31-60 --repeats=3 --out=outputs/base_naranjo.jsonl [--dry]
 //  --dry: LLM을 호출하지 않고 프롬프트만 저장한다(코드가 미리 계산한 결론을 읽어 내는 용도).
 import fs from 'node:fs';
@@ -35,9 +36,9 @@ globalThis.fetch = async (url, opts) => {
 const realLog = console.log; console.log = () => {}; console.error = () => {}; console.warn = () => {};
 const say = s => process.stdout.write(s + '\n');
 
-const { getNaranjoReasoning } = await import('../frontend/src/lib/ollama/OllamaClient.js');
-const { getWhoUmcReasoning } = await import('../frontend/src/lib/ollama/WhoUmcClient.js');
-const { OLLAMA_CONFIG } = await import('../frontend/src/lib/ollama/config.js');
+const { getNaranjoReasoning } = await import('./lib/site_ai/OllamaClient.js');
+const { getWhoUmcReasoning } = await import('./lib/site_ai/WhoUmcClient.js');
+const { OLLAMA_CONFIG } = await import('./lib/site_ai/config.js');
 // B3는 클라이언트의 프롬프트 생성기를 쓰지 않고, 같은 요청 형식(모델·온도·top_p)으로 직접 호출한다
 async function callB3(rows) {
   const messages = buildB3Messages(rows); lastBody = { messages };

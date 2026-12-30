@@ -1,8 +1,7 @@
 // 평가 상태에서 문항별 점수, 합계, 판정을 계산하고 확정할 수 있는지 검사한다.
 //
 // 한 문항의 상태(state):
-//   { optionId, auto, confirmed, cannotJudge, reason }            (1, 2, 3_*, 6, 7)
-//   { drugs: {약 이름: -1|-2|-3}, ... }                           (4)  가장 낮은 점수가 4번의 점수
+//   { optionId, auto, confirmed, cannotJudge, reason }            (1, 2, 3_*, 4, 6, 7)
 //   { causes: {원인 id: 판단}, optionId, ... }                    (5)
 // auto는 "웹툴이 미리 채운 값 그대로"라는 뜻이고, 사람이 바꾸면 false가 된다.
 import { itemsFor, optionsFor, categoryOf, CAUSES } from './criteria.js';
@@ -16,11 +15,6 @@ export function optionScore(versionId, itemKey, optionId) {
 export function scoreOf(versionId, itemKey, st) {
   if (!st) return null;
   if (st.cannotJudge) return 0; // 판단할 수 없는 항목은 0점 + 판단 불가 표시 + 이유
-  if (itemKey === '4') {
-    if (!st.touched) return null;
-    const drugScores = Object.values(st.drugs || {}).filter((s) => typeof s === 'number');
-    return drugScores.length ? Math.min(0, ...drugScores) : 0;
-  }
   return optionScore(versionId, itemKey, st.optionId);
 }
 
@@ -60,8 +54,7 @@ export function confirmBlocker(versionId, itemId, items, prefilled) {
   if (!st.cannotJudge) {
     for (const p of parts) {
       const s = items[p];
-      if (p === '4') { if (!s?.touched) return 'Review the co-medications, or choose "No compatible co-medication".'; }
-      else if (!s?.optionId) return itemId === '3' ? 'Answer all risk factors.' : 'Select an answer.';
+      if (!s?.optionId) return itemId === '3' ? 'Answer all risk factors.' : 'Select an answer.';
     }
   }
   // 미리 채운 값을 사람이 바꿨다면 이유가 필요하다

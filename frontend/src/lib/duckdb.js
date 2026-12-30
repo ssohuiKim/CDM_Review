@@ -13,27 +13,6 @@ const INDEXEDDB_KEY_DUCKDB = 'duckdb_backup';
 export const parsedData = writable([]);
 export const groupedPatientData = writable({});
 
-// Store for toxic/safe drug classification (shared between DrugChart and Survey)
-export const drugClassification = writable({
-    toxic: [],      // toxic drug ingredient names
-    toxicIds: [],   // toxic drug concept IDs
-    safe: [],       // safe drug names
-    safeIds: [],    // safe drug concept IDs
-    toxicIdToIngredient: {}  // drug_concept_id -> ingredient name mapping
-});
-
-// Store for chart-computed data (shared between DrugChart and Survey)
-// This avoids duplicate calculations and speeds up AI analysis
-export const chartComputedData = writable({
-    totalDays: 0,
-    firstDate: null,
-    lastDate: null,
-    iciExposurePeriods: {},  // { drugName: [{ start, end, startDate, endDate }] }
-    gradeChanges: [],        // [{ day, grade }]
-    iciDrugs: [],            // List of ICI drugs for this patient
-    diagnosisGroup: ''
-});
-
 // Global DuckDB instance and connection
 let globalDB = null;
 let globalConnection = null;

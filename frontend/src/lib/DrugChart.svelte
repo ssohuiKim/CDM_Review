@@ -1,7 +1,6 @@
 <script>
   import { onMount } from 'svelte';
-  import { drugClassification, chartComputedData } from './duckdb.js';
-  import { ICI_LIST, classifyDrugs as classifyDrugsPure, computeChartFacts } from './patientFacts.js';
+  import { ICI_LIST, classifyDrugs as classifyDrugsPure } from './patientFacts.js';
 
   // 외부에서 전달받는 값
   export let selectedPatient;
@@ -115,18 +114,6 @@
     safeDrugs = result.safe;
     safeDrugIds = result.safeIds;
     toxicIndexMap = result.toxicIndexMap;
-
-    // Update shared store for survey.svelte to use
-    drugClassification.set({
-      toxic: toxic,
-      toxicIds: toxicIds,
-      safe: safeDrugs,
-      safeIds: safeDrugIds,
-      toxicIdToIngredient: result.toxicIdToIngredient
-    });
-    console.log('=== DrugChart: Updated drugClassification store ===');
-    console.log('Toxic drugs:', toxic);
-    console.log('Safe drugs:', safeDrugs);
 
     // 약물명 길이를 기준으로 동적 margin 계산
     calculateDynamicMargin();
@@ -313,13 +300,6 @@
         }
       });
 
-      // AI 프롬프트용 계산값(ICI 노출 기간, 등급 변화 등)은 patientFacts.js에서 만들어 survey 컴포넌트와 공유한다
-      const facts = computeChartFacts(patientData[selectedPatient]);
-      chartComputedData.set(facts);
-
-      console.log('=== DrugChart: Updated chartComputedData store ===');
-      console.log('ICI Exposure Periods:', facts.iciExposurePeriods);
-      console.log('Grade Changes:', facts.gradeChanges);
     };
 
     // 이름 기준 고유 집계로 비율 그리기

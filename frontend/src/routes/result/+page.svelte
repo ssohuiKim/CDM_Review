@@ -9,7 +9,6 @@
 	import DrugChart from '../../lib/DrugChart.svelte';
 	import AxisChart from '../../lib/axisChart.svelte';
 	import HoverBox from '../../lib/hover.svelte';
-	import Survey from '../../lib/survey.svelte';
 	// RUCAM 마스터 파일(xlsx)로 불러온 환자 자료는 이 브라우저에만 있고, 가운데 그림만 새 그림으로 바뀐다
 	import { cohort, loadCohort } from '$lib/cohort/store.js';
 	import PatientView from '$lib/cohort/PatientView.svelte';
@@ -31,12 +30,11 @@
 	let patients = [];
 	let selectedPatient = null;
 	let patientData = {};
-	let surveyRef;
 	let viewRef;
 	let livertox = null; // livertox_grades.json (환자와 무관한 공개 자료)
 
 	$: useCohort = $cohort.status === 'ready';
-	// 기존 CDM 업로드 흐름(DuckDB, Naranjo AI 워커)은 새 자료가 없다고 확정된 뒤에만 쓴다
+	// 기존 CDM 업로드 흐름(DuckDB, 기존 차트)은 새 자료가 없다고 확정된 뒤에만 쓴다
 	$: legacyMode = $cohort.status === 'empty';
 	$: cohortById = new Map($cohort.patients.map((p) => [p.study_id, p]));
 	$: codeIngredients = useCohort ? inferCodeIngredients($cohort.patients) : new Map();
@@ -114,9 +112,6 @@
   
 	function selectPatient(patientNum) {
 		selectedPatient = patientNum;
-		if (!useCohort && surveyRef && typeof surveyRef.reset === "function") {
-			surveyRef.reset(); // 설문 상태 초기화
-		}
 		console.log("Selected Patient:", selectedPatient);
 	}
 
@@ -164,127 +159,21 @@
 		}
 	}
 
-	// async function captureSurvey(surveyContainer) {
-	// 	try {
-	// 		const surveyCanvas = await html2canvas(surveyContainer);
-	// 		return `<img src="${surveyCanvas.toDataURL('image/png')}" alt="Survey Results">`;
-	// 	} catch (error) {
-	// 		console.error("Survey 캡처 오류:", error);
-	// 		return "<p>Survey data unavailable</p>";
-	// 	}
-	// }
-
-	// Naranjo Algorithm 점수 분류 함수
-	function getNaranjoCategory(score) {
-		if (score >= 9) {
-			return "Definite";
-		} else if (score >= 5 && score <= 8) {
-			return "Probable";
-		} else if (score >= 1 && score <= 4) {
-			return "Possible";
-		} else {
-			return "Doubtful";
-		}
-	}
-
-	function generateSurveyHTML(patientNum) {
-		const storedData = JSON.parse(localStorage.getItem('naranjoAlgorithmData') || "{}");
-		const data = storedData[patientNum];
-
-		if (!data) return "<p>No survey data available.</p>";
-
-		const questions = [
-			"Are there previous conclusive reports on this reaction?",
-			"Did the adverse events appear after the suspected drug was given?",
-			"Did the adverse reaction improve when the drug was discontinued or a specific antagonist was given?",
-			"Did the adverse reaction appear when the drug was re-administered?",
-			"Are there alternative causes that could have caused the reaction?",
-			"Did the reaction reappear when a placebo was given?",
-			"Was the drug detected in any body fluid in toxic concentrations?",
-			"Was the reaction more severe when the dose was increased, or less severe when the dose was decreased?",
-			"Did the patient have a similar reaction to the same or similar drugs in any previous exposure?",
-			"Was the adverse event confirmed by any objective evidence?"
-		];
-
-		let result = `<div class="survey-box">`;
-
-		questions.forEach((q, i) => {
-			const qKey = `q${i + 1}`;
-			const answer = data.answers?.[qKey]?.[0] ?? "Not answered";
-			result += `
-				<div class="question-block">
-					<p class="question"><strong>${i + 1}. ${q}</strong></p>
-					<p class="answer">${answer}</p>
-				</div>
-			`;
-		});
-
-		// 점수와 분류 함께 표시
-		const category = getNaranjoCategory(data.totalScore);
-		result += `<div class="score">Total Score: ${data.totalScore} (${category})</div>`;
-		result += `<div class="note">Note: ${data.note ?? ""}</div>`;
-		result += `</div>`;
-
-		return result;
-}
-
-
-	function generateWhoUmcHTML(patientNum) {
-		const storedData = JSON.parse(localStorage.getItem('whoUmcData') || "{}");
-		const data = storedData[patientNum];
-
-		if (!data) return "<p>No WHO-UMC survey data available.</p>";
-
-		const questions = [
-			"Is the time interval between drug administration and adverse event onset pharmacologically plausible?",
-			"Is the adverse event a well-known specific pharmacological reaction to the drug?",
-			"Was there clinically reasonable improvement when the suspected drug was discontinued or reduced?",
-			"Did the adverse event recur upon re-administration of the same drug?",
-			"Can the underlying disease or concomitant medications sufficiently explain the adverse event?"
-		];
-
-		let result = `<div class="survey-box">`;
-
-		questions.forEach((q, i) => {
-			const qKey = `q${i + 1}`;
-			const answer = data.answers?.[qKey]?.[0] ?? "Not answered";
-			result += `
-				<div class="question-block">
-					<p class="question"><strong>${i + 1}. ${q}</strong></p>
-					<p class="answer">${answer}</p>
-				</div>
-			`;
-		});
-
-		const category = data.category || "Not determined";
-		result += `<div class="score">Category: ${category}</div>`;
-		result += `<div class="note">Note: ${data.note ?? ""}</div>`;
-		result += `</div>`;
-
-		return result;
-	}
-
 	async function generateReportHTML(patientNum, patientData) {
     // 차트의 실제 너비를 계산하여 hidden container에 적용
     const chartWidth = Math.max(minWidth || 1200, 1200);
     const chartContainer = await createHiddenContainer(chartWidth);
-    const surveyContainer = await createHiddenContainer();
 
     const chart = new DrugChart({ target: chartContainer, props: { selectedPatient: patientNum, patientData } });
-    const survey = new Survey({ target: surveyContainer, props: { selectedPatient: patientNum, patientData } });
 
 	// 충분한 렌더링 시간 대기 (오버레이 포함)
 	await tick();
 	await new Promise(resolve => setTimeout(resolve, 800)); // 800ms로 증가
 
     const chartContent = await captureChart(chartContainer);
-	const surveyContent = generateSurveyHTML(patientNum);
-	const whoUmcContent = generateWhoUmcHTML(patientNum);
 
     chart.$destroy();
-    survey.$destroy();
     document.body.removeChild(chartContainer);
-    document.body.removeChild(surveyContainer);
 
     return `
         <!DOCTYPE html>
@@ -381,31 +270,6 @@
                     background-color: white; 
                     box-shadow: 0 1px 3px rgba(0,0,0,0.08); 
                 }
-				.survey-box {
-					background: #f9f9f9;
-					border: 1px solid #ddd;
-					border-radius: 8px;
-					padding: 20px;
-					font-size: 15px;
-					}
-					.question-block {
-					margin-bottom: 24px;
-					padding-bottom: 16px;
-					border-bottom: 1px solid #e0e0e0;
-					}
-					.question {
-					margin: 0 0 4px 0;
-					}
-					.answer {
-					color: #1d4ed8;
-					font-weight: 500;
-					margin: 0;
-					}
-					.score, .note {
-					margin-top: 12px;
-					font-style: italic;
-					color: #555;
-					}
                 p { margin-bottom: 10px; }
             </style>
         </head>
@@ -414,22 +278,12 @@
             <div class="report-wrapper">
                 <div class="sidebar-tabs">
                     <button class="tab-button active" onclick="openTab(event, 'DrugChart')">Drug Chart</button>
-                    <button class="tab-button" onclick="openTab(event, 'NaranjoResults')">Naranjo Survey</button>
-                    <button class="tab-button" onclick="openTab(event, 'WhoUmcResults')">WHO-UMC Survey</button>
                 </div>
 
                 <div class="content-area">
                     <div id="DrugChart" class="tab-content active">
                         <h2 class="section-title">Drug Chart</h2>
                         ${chartContent}
-                    </div>
-                    <div id="NaranjoResults" class="tab-content">
-                        <h2 class="section-title">Naranjo Causality Assessment</h2>
-                        ${surveyContent}
-                    </div>
-                    <div id="WhoUmcResults" class="tab-content">
-                        <h2 class="section-title">WHO-UMC Causality Assessment</h2>
-                        ${whoUmcContent}
                     </div>
                 </div>
             </div>
@@ -486,13 +340,6 @@
 			return;
 		}
 		showLoading = true;
-
-		if (surveyRef && typeof surveyRef.saveToLocalStorage === 'function') {
-			surveyRef.saveToLocalStorage();  // 수동 저장
-			await tick();                    // 렌더링 완료까지 대기
-			await new Promise(resolve => setTimeout(resolve, 300));
-		}
-
 
 		const htmlContent = await generateReportHTML(selectedPatient, patientData);
 		saveHTMLFile(`patient-${selectedPatient}-report.html`, htmlContent);
@@ -711,7 +558,7 @@
 	.rucam-placeholder p { color: #4a5663; }
 	.rucam-placeholder .note { font-size: 0.85rem; color: #6b7280; border-top: 1px solid #e5e7eb; padding-top: 10px; margin-top: 16px; }
 	.no-data { padding: 12px 4px; color: #4a5663; }
-	.survey {
+	.assessment-panel {
 		width: 360px;
 		background-color: white;
 		border: 1px solid #dcdcdc;
@@ -937,8 +784,8 @@
 					{/if}
 				</div>
 
-				<!-- 오른쪽 Survey 영역 -->
-				<div class="survey">
+				<!-- 오른쪽 평가(RUCAM) 영역 -->
+				<div class="assessment-panel">
 					{#if useCohort}
 						{#if selectedPatient !== null && cohortById.has(selectedPatient) && livertox}
 							<RucamPanel patient={cohortById.get(selectedPatient)} {livertox} {codeIngredients} />
@@ -950,7 +797,10 @@
 							</div>
 						{/if}
 					{:else if legacyMode}
-						<Survey bind:this={surveyRef} {selectedPatient} {patientData} />
+						<div class="rucam-placeholder">
+							<h4>RUCAM causality assessment</h4>
+							<p>The causality assessment is available for the RUCAM master file (XLSX). Please <a href="/">load that file</a> to use it.</p>
+						</div>
 					{/if}
 				</div>
 			</div>

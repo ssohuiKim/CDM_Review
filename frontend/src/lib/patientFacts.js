@@ -1,7 +1,7 @@
 /**
  * 환자 기록에서 AI 프롬프트에 들어가는 "사실"(ICI 노출 기간, 등급 변화, 독성 약물 기간 등)을 계산한다.
  *
- * 화면 코드(DrugChart.svelte, survey.svelte, WhoUmcSurvey.svelte)에 섞여 있던 계산을 그대로 옮긴
+ * 화면 코드(DrugChart.svelte와, 2026-12-29에 제거한 Naranjo/WHO-UMC 설문 컴포넌트)에 섞여 있던 계산을 그대로 옮긴
  * 순수 함수 모음이다. 브라우저 없이도(평가 스크립트 등) 같은 결과를 낸다.
  * 동작을 바꾸지 않기 위해 원래 코드의 판정 방식(5일 병합, 문자열 day_num 등)을 그대로 유지한다.
  */
@@ -176,7 +176,7 @@ export function computeChartFacts(data) {
   };
 }
 
-/** Fallback: 차트 값이 없을 때 기록에서 등급 변화를 직접 추출 (원래 survey.svelte) */
+/** Fallback: 차트 값이 없을 때 기록에서 등급 변화를 직접 추출 (원래 Naranjo 설문 컴포넌트에 있었음) */
 function extractGradeChanges(records) {
   const gradeTimeline = [];
   records.forEach(r => {
@@ -200,7 +200,7 @@ function extractGradeChanges(records) {
   return gradeChanges;
 }
 
-/** Fallback: 차트 값이 없을 때 기록에서 ICI 노출 기간을 직접 계산 (원래 survey.svelte) */
+/** Fallback: 차트 값이 없을 때 기록에서 ICI 노출 기간을 직접 계산 (원래 Naranjo 설문 컴포넌트에 있었음) */
 function computeICIExposurePeriods(records) {
   const iciExposureDays = {};
 
@@ -241,7 +241,8 @@ function computeICIExposurePeriods(records) {
 }
 
 /**
- * AI에 보낼 환자 데이터를 만든다 (원래 survey.svelte / WhoUmcSurvey.svelte의 requestAIReasoning 앞부분).
+ * AI에 보낼 환자 데이터를 만든다 (원래 Naranjo/WHO-UMC 설문 컴포넌트의 requestAIReasoning 앞부분).
+ * 웹툴은 더 이상 쓰지 않고, eval/의 LLM 실험 스크립트가 쓴다.
  *
  * @param {Array<object>} records 환자 한 명의 행들
  * @param {object} chartData computeChartFacts() 결과

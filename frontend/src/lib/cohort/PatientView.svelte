@@ -112,16 +112,6 @@
         <span class="g"><b style="background:{c}"></b>Grade {i}</span>
       {/each}
     </div>
-    <div class="zoombar">
-      <span class="lbl">Zoom</span>
-      <button type="button" class="zbtn" title="Zoom out" disabled={!zoom} on:click={() => zoomBy(2)}>−</button>
-      <button type="button" class="zbtn" title="Zoom in" disabled={xMax - xMin <= MIN_SPAN + 0.01} on:click={() => zoomBy(0.5)}>+</button>
-      <button type="button" class="zbtn wide" title="Show the whole period" disabled={!zoom} on:click={() => (zoom = null)}>Reset</button>
-      <button type="button" class="zbtn" title="Move earlier" disabled={!zoom} on:click={() => pan(-0.5)}>◀</button>
-      <button type="button" class="zbtn" title="Move later" disabled={!zoom} on:click={() => pan(0.5)}>▶</button>
-      {#if zoom}<span class="range">Days {Math.round(xMin)} to {Math.round(xMax)}</span>{/if}
-      <span class="hint">Drag on a chart to zoom to that period · Ctrl + wheel to zoom · Shift + drag to move</span>
-    </div>
     {#if tl.domain.fullMin < -90}
       <div class="controls">
         <label><input type="checkbox" bind:checked={fullRange} /> Show earlier than 90 days before the first dose</label>
@@ -129,6 +119,16 @@
     {/if}
   </div>
 
+  <div class="zoombar">
+    <span class="lbl">Zoom</span>
+    <button type="button" class="zbtn" title="Zoom out" disabled={!zoom} on:click={() => zoomBy(2)}>−</button>
+    <button type="button" class="zbtn" title="Zoom in" disabled={xMax - xMin <= MIN_SPAN + 0.01} on:click={() => zoomBy(0.5)}>+</button>
+    <button type="button" class="zbtn wide" title="Show the whole period" disabled={!zoom} on:click={() => (zoom = null)}>Reset</button>
+    <button type="button" class="zbtn" title="Move earlier" disabled={!zoom} on:click={() => pan(-0.5)}>◀</button>
+    <button type="button" class="zbtn" title="Move later" disabled={!zoom} on:click={() => pan(0.5)}>▶</button>
+    {#if zoom}<span class="range">Days {Math.round(xMin)} to {Math.round(xMax)}</span>{/if}
+    <span class="hint">Drag on a chart to zoom to that period · Ctrl + wheel to zoom · Shift + drag to move</span>
+  </div>
   <div class="figure" bind:this={figureHost}>
     <PatientFigure {tl} {xMin} {xMax} thresholdLabel={THRESHOLDS[thresholdKey].label} on:zoom={(e) => setZoom(e.detail.min, e.detail.max)}>
       <!-- ALP / total bilirubin 그래프 바로 아래에 놓이는 간독성 약 기준 선택 -->
@@ -164,7 +164,7 @@
   .g { display: inline-flex; align-items: center; gap: 6px; font-size: 0.9rem; }
   .g b { width: 18px; height: 14px; display: inline-block; }
   .controls { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 0.9rem; }
-  .zoombar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 0.85rem; }
+  .zoombar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 0.85rem; margin: 0 0 4px var(--indent); }
   .zoombar .lbl { font-weight: 600; margin-right: 2px; }
   .zbtn { min-width: 28px; height: 26px; padding: 0 8px; border: 1px solid #c5ccd3; border-radius: 4px; background: #fff; color: #1f2933; cursor: pointer; font-size: 0.85rem; line-height: 1; }
   .zbtn:hover:not(:disabled) { background: #eef2f7; }

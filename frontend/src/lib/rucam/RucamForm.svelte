@@ -4,29 +4,34 @@
   //  - 확정한 값만 합계에 들어간다. 7개 항목이 모두 확정돼야 합계와 판정이 나온다.
   //  - 모든 값은 이 브라우저(IndexedDB)에만 저장된다. 서버로 보내지 않는다.
   import { onDestroy } from 'svelte';
-  import { VERSIONS, itemsFor, optionsFor, CAUSES, JUDGEMENTS, suggestAlternativeCauses } from './criteria.js';
+  import { VERSIONS, itemsFor, optionsFor, CAUSES, JUDGEMENTS, suggestAlternativeCauses, versionForInjury } from './criteria.js';
   import { prefill } from './prefill.js';
   import { causeEvidence, relativeToOnset } from './evidence.js';
   import { cardScore, scoreOf, optionScore, totalScore, confirmBlocker } from './scoring.js';
   import { loadAssessment, saveAssessment, assessmentKey } from './store.js';
+  import { chatJson, buildItem4Request, parseItem4, buildItem5Request, parseItem5, buildItem7Request, parseItem7 } from './llm.js';
+  import AiReasonModal from './AiReasonModal.svelte';
+  import DrugListModal from './DrugListModal.svelte';
 
   export let patient;
   export let versionId;
   export let drugs = []; // 4번 항목: 발생 전 90일~발생일에 쓴 약 [{name, label, category, grade, first, last}]
+  export let redoseDrugs = [];
+  export let comed = []; // 2번 항목: 병용약 전체 (날짜 구간 포함). 스테로이드·UDCA 사용을 찾는 데 쓴다 // 7번 항목: 재투여 전후에 쓴 약 [{name, label, category, grade}]
 
   const TOOL = 'rucam-2016';
   $: fields = patient.fields;
   $: onset = fields.onset_day;
   $: items_def = itemsFor(versionId);
   $: options = optionsFor(versionId);
-  $: prefilled = prefill(fields, versionId);
+  $: prefilled = prefill(fields, versionId, { comed });
 
   let items = {};
   let note = '';
   let record = null;
   let loaded = false;
   let errors = {};
-  let showAllDrugs = false;
+  let showDrugs = false;
   let savedAt = null;
   let timer = null;
   let token = 0;
@@ -40,9 +45,8 @@
   }
   function initialItems() {
     const it = {};
-    for (const id of ['1', '2', '3_alcohol', '3_age', '3_pregnancy', '6', '7']) it[id] = freshState(id);
+    for (const id of ['1', '2', '3_alcohol', '3_age', '3_pregnancy', '4', '6', '7']) it[id] = freshState(id);
     it['3'] = { confirmed: false, cannotJudge: false, reason: '' };
-    it['4'] = { ...freshState('4'), touched: prefilled['4'].optionId === '4_0', drugs: {} };
     // 5번: 기록이 전혀 없는 원인은 "No data"로 미리 표시한다 (배제가 아니다). 나머지는 평가자가 정한다.
     const causes = {};
     for (const c of CAUSES) causes[c.id] = causeEvidence(c, fields).anyData ? null : 'no_data';
@@ -54,7 +58,7 @@
     const my = ++token;
     loaded = false;
     errors = {};
-    showAllDrugs = false;
+    showDrugs = false;
     const saved = await loadAssessment(patientId, version).catch(() => null);
     if (my !== token) return;
     if (saved) {
@@ -97,7 +101,7 @@
   };
   const unconfirm = (id) => { if (items[id]?.confirmed) patch(id, { confirmed: false }); if (id !== '3' && ['3_alcohol', '3_age', '3_pregnancy'].includes(id)) patch('3', { confirmed: false }); };
   function choose(id, optionId) {
-    patch(id, { optionId, auto: prefilled[id]?.optionId === optionId, confirmed: false });
+    patch(id, { optionId, auto: !!optionId && prefilled[id]?.optionId === optionId, confirmed: false });
     unconfirm(id);
   }
   function setCause(causeId, value) {
@@ -106,12 +110,6 @@
     if (causeId === 'imaging' && value && value !== 'no_data') sources.imaging = 'chart'; else if (causeId === 'imaging') delete sources.imaging;
     patch('5', { causes, sources, confirmed: false });
   }
-  function setDrug(name, score) {
-    const d = { ...items['4'].drugs };
-    if (score === 0) delete d[name]; else d[name] = score;
-    patch('4', { drugs: d, touched: true, auto: false, confirmed: false });
-  }
-  function toggleTouched(checked) { patch('4', { touched: checked, auto: false, confirmed: false }); }
   function setCannot(id, checked) { patch(id, { cannotJudge: checked, confirmed: false, ...(checked ? {} : { reason: '' }) }); }
   function setReason(id, reason) { patch(id, { reason }); }
 
@@ -126,7 +124,8 @@
       history: [...record.history, {
         at: new Date().toISOString(), item: id, action: 'confirmed', score_final: cardScore(versionId, id, items),
         score_prefilled: prefilledScore(id),
-        cannot_judge: !!items[id].cannotJudge, reason: items[id].reason || ''
+        cannot_judge: !!items[id].cannotJudge, reason: items[id].reason || '',
+        ai_filled: !!items[id].ai, ai_model: items[id].ai?.model ?? null, ai_answer_kept: aiKept(id, items[id])
       }]
     };
   }
@@ -156,12 +155,100 @@
   // ---- 화면용 계산 (items를 직접 참조해서 바뀔 때마다 다시 계산된다) ----
   $: totals = totalScore(versionId, items);
   $: suggestion = items['5'] ? suggestAlternativeCauses(items['5'].causes ?? {}) : null;
-  $: visibleDrugs = showAllDrugs ? drugs : drugs.slice(0, 8);
-  const badge = (st, id) => (st?.confirmed ? 'confirmed' : st?.cannotJudge ? 'cannot' : st?.optionId && st.auto ? 'auto' : st?.optionId || (id === '4' && st?.touched) ? 'edited' : 'unset');
-  const BADGE_TEXT = { confirmed: 'Confirmed', cannot: 'Cannot judge', auto: 'Auto-filled', edited: 'Edited, not confirmed', unset: 'Not set' };
-  const DRUG_LABEL = { hepatotoxic: 'Hepatotoxic', unknown: 'Unknown', not: 'Not hepatotoxic' };
-  const dayText = (d) => `${d.first} to ${d.last}`;
-  const lastText = (d) => relativeToOnset(d.last - onset);
+  $: limit = VERSIONS[versionId].limitDays;
+  $: compatDrugs = drugs.filter((d) => onset - d.last <= limit);
+  $: compatHepDrugs = compatDrugs.filter((d) => d.category === 'hepatotoxic');
+  // ---- Using AI: 4, 5, 7번 ----
+  /** AI가 채운 답을 평가자가 그대로 두었는지 (바꿨으면 더 이상 AI의 답이 아니다) */
+  function aiKept(id, st) {
+    if (!st?.ai) return false;
+    if (id === '4' || id === '7') return st.optionId === st.ai.optionId;
+    if (id === '5') return Object.entries(st.ai.judgements ?? {}).every(([c, j]) => st.causes?.[c] === j) && (st.ai.optionId == null || st.optionId === st.ai.optionId);
+    return false;
+  }
+  const shownScore = (id, st) => cardScore(versionId, id, items);
+  let why = null;
+  const openWhy = (title, answer, entry, ai) => { why = { kind: 'ai', title, answer, reason: entry?.reason, confidence: entry?.confidence, model: ai?.model }; };
+  const optLabel = (key, optionId) => options[key]?.find((x) => x.id === optionId)?.label ?? '';
+  /** 닫힌 드롭다운은 긴 문구와 점수가 잘려 보이므로, 고른 답 전체를 점수와 함께 아래에 한 번 더 보여 준다 */
+  const optText = (key, optionId) => { const o = options[key]?.find((x) => x.id === optionId); return o ? `${o.label}  [${fmt(o.score)}]` : ''; };
+  /** "?" 단추: 규칙으로 미리 채운 이유(근거 줄). 마스터 파일의 값을 풀어 쓴 문장이다. */
+  function openBasis(title, key) {
+    const p = prefilled[key];
+    why = { kind: 'basis', title, lines: p?.basis ?? [], autoFilled: !!p?.optionId, answer: p?.optionId ? optLabel(key, p.optionId) : '' };
+  }
+  const judgementLabel = (j) => JUDGEMENTS.find((x) => x.id === j)?.label ?? j;
+
+  /**
+   * 오른쪽 위 "Using AI" 단추가 부른다. 4, 5, 7번 중 아직 답이 없는 곳만 채우고,
+   * 확정했거나 평가자가 이미 고른 답, "Cannot judge"는 건드리지 않는다. 채운 답은 확정하지 않는다.
+   */
+  export async function runAi(cfg, onProgress = () => {}) {
+    const out = { filled: [], skipped: [], errors: [] };
+    if (!loaded) { out.errors.push('The assessment is still loading. Try again in a moment.'); return out; }
+    const at = new Date().toISOString();
+    const ask = (req) => chatJson({ backend: cfg.backend, endpoint: cfg.endpoint, model: cfg.model, signal: cfg.signal, system: req.system, user: req.user, schema: req.schema });
+    const closed = (id) => items[id].confirmed || items[id].cannotJudge;
+
+    // 4번: 병용약 전체를 보고 논문의 4번 행 하나를 고른다
+    if (closed('4')) out.skipped.push('Item 4: already confirmed or marked "Cannot judge"');
+    else if (items['4'].optionId) out.skipped.push('Item 4: it already has an answer');
+    else if (!drugs.length) out.skipped.push('Item 4: no co-medication');
+    else {
+      onProgress('Item 4: co-medications…');
+      try {
+        const req = buildItem4Request({ versionId, onset, drugs });
+        const p = parseItem4(await ask(req), req.ids, req.facts);
+        const why = p.keyDrugs.length ? `${p.reason} Drugs behind this answer: ${p.keyDrugs.join(', ')}.` : p.reason;
+        patch('4', { optionId: p.optionId, auto: false, confirmed: false, ai: { model: cfg.model, at, optionId: p.optionId, reason: why, confidence: p.confidence } });
+        out.filled.push(`Item 4 (${drugs.length} drugs)`);
+      } catch (e) { out.errors.push(`Item 4: ${e.message}`); if (cfg.signal?.aborted) return finishAi(out, cfg, at); }
+    }
+
+    // 5번: 아직 판단하지 않은 원인만
+    const open5 = CAUSES.filter((c) => items['5'].causes[c.id] == null);
+    if (closed('5')) out.skipped.push('Item 5: already confirmed or marked "Cannot judge"');
+    else if (!open5.length) out.skipped.push('Item 5: every cause already has a judgement');
+    else {
+      onProgress('Item 5: alternative causes…');
+      try {
+        const req = buildItem5Request({ fields, causes: open5 });
+        const p = parseItem5(await ask(req), open5.map((c) => c.id));
+        const cur = items['5'];
+        const causes = { ...cur.causes }, judgements = { ...(cur.ai?.judgements ?? {}) }, reasons = { ...(cur.ai?.reasons ?? {}) };
+        let n = 0;
+        for (const [cid, j] of Object.entries(p.judgements)) if (causes[cid] == null) { causes[cid] = j; judgements[cid] = j; reasons[cid] = p.reasons[cid]; n++; }
+        let optionId = cur.optionId, aiOption = cur.ai?.optionId ?? null;
+        if (cur.optionId == null && CAUSES.every((c) => causes[c.id])) { optionId = p.highlyProbable ? '5_m3' : suggestAlternativeCauses(causes).optionId; aiOption = optionId; }
+        patch('5', { causes, optionId, auto: false, confirmed: false, ai: { model: cfg.model, at, judgements, reasons, optionId: aiOption } });
+        out.filled.push(`Item 5 (${n} of ${open5.length} causes)`);
+      } catch (e) { out.errors.push(`Item 5: ${e.message}`); if (cfg.signal?.aborted) return finishAi(out, cfg, at); }
+    }
+
+    // 7번: 재투여가 있고, 이 탭의 검사로 만든 값일 때만
+    if (typeof fields.r7_redose_day !== 'number') out.skipped.push('Item 7: no re-exposure (scored 0 automatically)');
+    else if (versionForInjury(fields.injury_type) !== versionId) out.skipped.push(`Item 7: the values were prepared with ${fields.r2_test}, not this tab's test`);
+    else if (closed('7')) out.skipped.push('Item 7: already confirmed or marked "Cannot judge"');
+    else if (items['7'].optionId) out.skipped.push('Item 7: you already answered it');
+    else {
+      onProgress('Item 7: re-exposure…');
+      try {
+        const req = buildItem7Request({ versionId, fields, drugsBefore: drugs, drugsAtRedose: redoseDrugs });
+        const p = parseItem7(await ask(req), versionId);
+        patch('7', { optionId: p.optionId, auto: false, confirmed: false, ai: { model: cfg.model, at, optionId: p.optionId, reason: p.reason, confidence: p.confidence } });
+        out.filled.push('Item 7');
+      } catch (e) { out.errors.push(`Item 7: ${e.message}`); }
+    }
+    return finishAi(out, cfg, at);
+  }
+  function finishAi(out, cfg, at) {
+    record = { ...record, ai_runs: [...(record.ai_runs ?? []), { at, backend: cfg.backend, model: cfg.model, filled: out.filled, skipped: out.skipped, errors: out.errors }] };
+    schedule();
+    return out;
+  }
+
+  const badge = (st, id) => (st?.confirmed ? 'confirmed' : st?.cannotJudge ? 'cannot' : aiKept(id, st) ? 'ai' : st?.optionId && st.auto ? 'auto' : st?.optionId ? 'edited' : 'unset');
+  const BADGE_TEXT = { confirmed: 'Confirmed', cannot: 'Cannot judge', ai: 'AI-filled', auto: 'Auto-filled', edited: 'Edited, not confirmed', unset: 'Not set' };
 </script>
 
 {#if !loaded}
@@ -176,15 +263,24 @@
     {#each items_def as def, n (def.id)}
       {@const id = def.id}
       {@const st = items[id]}
+      {@const sc = shownScore(id, st)}
       {@const b = badge(id === '3' ? { ...st, optionId: items_def.find((i) => i.id === '3').parts.every((p) => items[p]?.optionId) ? 'x' : null, auto: items_def.find((i) => i.id === '3').parts.every((p) => items[p]?.auto) } : st, id)}
       <section class="card" class:done={st.confirmed}>
         <header>
-          <h5><span class="no">{id}</span>{def.title}</h5>
-          <span class="badge {b}">{BADGE_TEXT[b]}{#if st.confirmed || b === 'auto'}: {fmt(cardScore(versionId, id, items))}{/if}</span>
+          <h5><span class="no">{id}</span><span class="qt">{def.title}{#if def.sub}<small>{def.sub}</small>{/if}</span></h5>
+          <span class="hr">
+            <span class="badge {b}">{BADGE_TEXT[b]}{#if b !== 'unset' && sc != null}: {fmt(sc)}{/if}</span>
+            {#if (id === '4' || id === '7') && aiKept(id, st)}
+              <span class="ai-pill">AI</span>
+              <button type="button" class="qm" title="Why did the AI answer this?" aria-label="Why did the AI answer this?" on:click={() => openWhy(`${id}. ${def.title}`, optLabel(id, st.ai.optionId), st.ai, st.ai)}>?</button>
+            {/if}
+            {#if id !== '3' && id !== '4' && id !== '5' && prefilled[id]?.basis?.length}
+              <button type="button" class="qm" title={prefilled[id].optionId ? 'Why was this auto-filled?' : 'Data for this question'} aria-label="Basis" on:click={() => openBasis(`${id}. ${def.title}`, id)}>?</button>
+            {/if}
+          </span>
         </header>
 
         {#if id !== '3'}
-          {#each prefilled[id].basis as line}<p class="basis">{line}</p>{/each}
           {#each prefilled[id].alerts as line}<p class="alert">{line}</p>{/each}
         {/if}
 
@@ -192,102 +288,96 @@
           <p class="locked-note">"Cannot judge" is checked: this item scores 0 and the answer options are locked. Uncheck it to choose an answer.</p>
         {/if}
 
-        <!-- 1, 2, 6, 7: 하나 고르기 -->
-        {#if ['1', '2', '6', '7'].includes(id)}
-          <div class="opts" class:locked={st.confirmed}>
-            {#each options[id] as o}
-              <label class:picked={st.optionId === o.id && !st.cannotJudge}>
-                <input type="radio" name="{versionId}-{id}" checked={st.optionId === o.id && !st.cannotJudge} disabled={st.confirmed || st.cannotJudge} on:change={() => choose(id, o.id)} />
-                <span class="sc">{fmt(o.score)}</span><span>{o.label}</span>
-              </label>
-            {/each}
+        <!-- 4: 병용약. 약 목록은 누르면 열리는 창에서 보고, 답은 논문의 4번 행 중 하나를 고른다 (위 드롭다운) -->
+        {#if id === '4'}
+          {#if drugs.length === 0}
+            <p class="basis">No co-medication was recorded in the 90 days before onset.</p>
+          {:else}
+            <p class="druginfo">
+              {drugs.length} co-medications in the 90 days before onset · {compatDrugs.length} with a compatible time to onset · {compatHepDrugs.length} of those hepatotoxic (LiverTox A/B)
+              <button type="button" class="link" on:click={() => (showDrugs = true)}>View co-medications</button>
+            </p>
+          {/if}
+        {/if}
+
+        <!-- 1, 2, 4, 6, 7: 답을 드롭다운에서 고른다 -->
+        {#if ['1', '2', '4', '6', '7'].includes(id)}
+          {@const pick = st.cannotJudge ? '' : st.optionId ?? ''}
+          <div class="ans">
+            <select class="answer" value={pick} disabled={st.confirmed || st.cannotJudge} on:change={(e) => choose(id, e.target.value || null)}>
+              <option value="">Select an answer…</option>
+              {#each options[id] as o}<option value={o.id}>{o.label}  [{fmt(o.score)}]</option>{/each}
+            </select>
+            {#if pick && optLabel(id, pick).length > 40}<p class="echo">{optText(id, pick)}</p>{/if}
           </div>
         {/if}
 
         <!-- 3: 위험 요인 합산 -->
         {#if id === '3'}
           {#each def.parts as part}
+            {@const pick = st.cannotJudge ? '' : items[part].optionId ?? ''}
             <div class="sub">
               <div class="subhead">
-                <strong>{part === '3_alcohol' ? 'Alcohol' : part === '3_age' ? 'Age' : 'Pregnancy'}</strong>
-                <span class="badge small {badge(items[part], part)}">{BADGE_TEXT[badge(items[part], part)]}</span>
+                <strong>{part === '3_alcohol' ? 'Alcohol use' : part === '3_age' ? 'Age' : 'Pregnancy'}</strong>
+                <span class="hr">
+                  <span class="badge small {badge(items[part], part)}">{BADGE_TEXT[badge(items[part], part)]}</span>
+                  {#if prefilled[part].basis.length}
+                    <button type="button" class="qm" title={prefilled[part].optionId ? 'Why was this auto-filled?' : 'Data for this question'} aria-label="Basis" on:click={() => openBasis(`3. ${def.title}: ${part === '3_alcohol' ? 'Alcohol use' : part === '3_age' ? 'Age' : 'Pregnancy'}`, part)}>?</button>
+                  {/if}
+                </span>
               </div>
-              {#each prefilled[part].basis as line}<p class="basis">{line}</p>{/each}
               {#each prefilled[part].alerts as line}<p class="alert">{line}</p>{/each}
-              <div class="opts" class:locked={st.confirmed}>
-                {#each options[part] as o}
-                  <label class:picked={items[part].optionId === o.id && !st.cannotJudge}>
-                    <input type="radio" name="{versionId}-{part}" checked={items[part].optionId === o.id && !st.cannotJudge} disabled={st.confirmed || st.cannotJudge} on:change={() => choose(part, o.id)} />
-                    <span class="sc">{fmt(o.score)}</span><span>{o.label}</span>
-                  </label>
-                {/each}
+              <div class="ans">
+                <select class="answer" value={pick} disabled={st.confirmed || st.cannotJudge} on:change={(e) => choose(part, e.target.value || null)}>
+                  <option value="">Select an answer…</option>
+                  {#each options[part] as o}<option value={o.id}>{o.label}  [{fmt(o.score)}]</option>{/each}
+                </select>
+                {#if pick && optLabel(part, pick).length > 40}<p class="echo">{optText(part, pick)}</p>{/if}
               </div>
             </div>
           {/each}
-        {/if}
-
-        <!-- 4: 병용약 -->
-        {#if id === '4'}
-          {#if drugs.length === 0}
-            <p class="basis">No co-medication was recorded in the 90 days before onset.</p>
-          {:else}
-            <div class="drugs" class:locked={st.confirmed}>
-              {#each visibleDrugs as d (d.name)}
-                <div class="drug">
-                  <div class="dn" title={d.name}>{d.label}</div>
-                  <div class="dm"><span class="dot {d.category}"></span>{DRUG_LABEL[d.category]}{#if d.grade && d.grade !== 'Not in list'} · LiverTox {d.grade}{/if} · days {dayText(d)} (last use {lastText(d)})</div>
-                  <select value={st.drugs[d.name] ?? 0} disabled={st.confirmed || st.cannotJudge} on:change={(e) => setDrug(d.name, Number(e.target.value))}>
-                    <option value={0}>Not involved (0)</option>
-                    <option value={-1}>−1</option>
-                    <option value={-2}>−2</option>
-                    <option value={-3}>−3</option>
-                  </select>
-                </div>
-              {/each}
-            </div>
-            {#if drugs.length > 8}
-              <button type="button" class="link" on:click={() => (showAllDrugs = !showAllDrugs)}>{showAllDrugs ? 'Show fewer' : `Show all ${drugs.length} drugs`}</button>
-            {/if}
-          {/if}
-          <div class="opts">
-            {#each options['4'] as o}<p class="legend"><span class="sc">{fmt(o.score)}</span>{o.label}</p>{/each}
-          </div>
-          <label class="chk"><input type="checkbox" checked={st.touched} disabled={st.confirmed || st.cannotJudge} on:change={(e) => toggleTouched(e.target.checked)} /> I reviewed all co-medications</label>
-          <p class="score-line">Item score: <strong>{fmt(scoreOf(versionId, '4', st))}</strong> (lowest score among the drugs you rated)</p>
         {/if}
 
         <!-- 5: 대체 원인 -->
         {#if id === '5'}
           {#each ['I', 'II'] as group}
-            <h6>Group {group} ({CAUSES.filter((c) => c.group === group).length})</h6>
+            <h6>Group {group} ({CAUSES.filter((c) => c.group === group).length} causes)</h6>
             {#each CAUSES.filter((c) => c.group === group) as c}
               {@const ev = causeEvidence(c, fields)}
+              {#if c.lead}<div class="lead">{c.lead}</div>{/if}
               <div class="cause">
                 <div class="cn">{c.label}</div>
                 {#each ev.lines as l}<div class="ce" class:none={!l.recorded}>{l.label}: {l.text}</div>{/each}
-                <select value={st.causes[c.id] ?? ''} disabled={st.confirmed || st.cannotJudge} on:change={(e) => setCause(c.id, e.target.value)}>
-                  <option value="">Select…</option>
-                  {#each JUDGEMENTS as j}<option value={j.id}>{j.label}</option>{/each}
-                </select>
-                {#if c.id === 'imaging' && st.sources?.imaging}<span class="src">Checked in the chart</span>{/if}
+                <div class="ctl">
+                  <select class="answer" value={st.causes[c.id] ?? ''} disabled={st.confirmed || st.cannotJudge} on:change={(e) => setCause(c.id, e.target.value)}>
+                    <option value="">Select an answer…</option>
+                    {#each JUDGEMENTS as j}<option value={j.id}>{j.label}</option>{/each}
+                  </select>
+                  {#if st.ai?.reasons?.[c.id] && st.causes[c.id] === st.ai.judgements[c.id]}
+                    <span class="ai-pill">AI</span>
+                    <button type="button" class="qm" title="Why did the AI answer this?" aria-label="Why did the AI answer this?" on:click={() => openWhy(`5. ${def.title}: ${c.label}`, judgementLabel(st.ai.judgements[c.id]), st.ai.reasons[c.id], st.ai)}>?</button>
+                  {/if}
+                  {#if c.id === 'imaging' && st.sources?.imaging}<span class="src">Checked in the chart</span>{/if}
+                </div>
               </div>
             {/each}
           {/each}
+          <h6>Evaluation of groups I and II</h6>
           {#if suggestion}
             <p class="suggest">
-              Suggested from your judgements: <strong>{fmt(options['5'].find((o) => o.id === suggestion.optionId).score)}</strong>
+              Suggested from your judgements: <strong>{options['5'].find((o) => o.id === suggestion.optionId).label}</strong>
               ({suggestion.g1} of {suggestion.n1} group I and {suggestion.g2} of {suggestion.n2} group II ruled out).
-              {#if suggestion.suspected}A cause is marked "Suspected": consider −3 if an alternative cause is highly probable.{/if}
+              {#if suggestion.suspected}A cause is marked "Suspected": consider "Alternative cause highly probable" if it is.{/if}
               <button type="button" class="link" disabled={st.confirmed || st.cannotJudge} on:click={useSuggestion}>Use suggestion</button>
             </p>
           {/if}
-          <div class="opts" class:locked={st.confirmed}>
-            {#each options['5'] as o}
-              <label class:picked={st.optionId === o.id && !st.cannotJudge}>
-                <input type="radio" name="{versionId}-5" checked={st.optionId === o.id && !st.cannotJudge} disabled={st.confirmed || st.cannotJudge} on:change={() => choose('5', o.id)} />
-                <span class="sc">{fmt(o.score)}</span><span>{o.label}</span>
-              </label>
-            {/each}
+          {@const pick5 = st.cannotJudge ? '' : st.optionId ?? ''}
+          <div class="ans">
+            <select class="answer" value={pick5} disabled={st.confirmed || st.cannotJudge} on:change={(e) => choose('5', e.target.value || null)}>
+              <option value="">Select an answer…</option>
+              {#each options['5'] as o}<option value={o.id}>{o.label}  [{fmt(o.score)}]</option>{/each}
+            </select>
+            {#if pick5 && optLabel('5', pick5).length > 40}<p class="echo">{optText('5', pick5)}</p>{/if}
           </div>
         {/if}
 
@@ -330,6 +420,8 @@
   </div>
 
   {#if toast}<div class="toast">✓ Successfully saved</div>{/if}
+  {#if why}<AiReasonModal {...why} on:close={() => (why = null)} />{/if}
+  {#if showDrugs}<DrugListModal {drugs} {onset} {limit} on:close={() => (showDrugs = false)} />{/if}
 {/if}
 
 <style>
@@ -339,44 +431,44 @@
   .card { border: 1px solid #e3e7ec; border-radius: 8px; padding: 10px 11px; margin-bottom: 10px; background: #fff; }
   .card.done { border-color: #9bd3ae; background: #f6fcf8; }
   header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 4px; }
-  h5 { margin: 0; font-size: 0.92rem; font-weight: 700; }
+  h5 { margin: 0; font-size: 0.92rem; font-weight: 700; display: flex; gap: 0; align-items: flex-start; }
+  .qt { line-height: 1.3; }
+  .qt small { display: block; font-weight: 400; color: #6b7480; font-size: 0.76rem; }
   h5 .no { display: inline-flex; width: 20px; height: 20px; align-items: center; justify-content: center; border-radius: 50%; background: #e8eef7; color: #1d4ed8; font-size: 0.75rem; margin-right: 6px; }
   h6 { margin: 10px 0 4px; font-size: 0.8rem; color: #4a5663; text-transform: uppercase; letter-spacing: 0.02em; }
   .badge { font-size: 0.7rem; padding: 2px 7px; border-radius: 10px; white-space: nowrap; font-weight: 600; }
   .badge.small { font-size: 0.65rem; padding: 1px 6px; }
   .badge.auto { background: #eef0f3; color: #5b6470; border: 1px dashed #9aa3ad; }
   .badge.confirmed { background: #d8f0e0; color: #1f7a3d; }
+  .badge.ai { background: #efe9fd; color: #5b34b8; border: 1px solid #c9b8f2; }
+  .hr { display: inline-flex; align-items: center; gap: 6px; }
+  .qm { width: 18px; height: 18px; border-radius: 50%; border: 1px solid #7c5cd6; background: #f6f3ff; color: #5b34b8; font-size: 0.72rem; font-weight: 700; line-height: 1; cursor: pointer; padding: 0; flex-shrink: 0; }
+  .qm:hover { background: #e6dcff; }
+  .ai-note { margin: 4px 0; padding: 3px 8px; background: #f6f3ff; border-left: 3px solid #7c5cd6; color: #4a2f94; font-size: 0.78rem; }
   .badge.edited { background: #fdf1d6; color: #8a5a00; }
   .badge.cannot { background: #fde2e2; color: #a12727; }
   .badge.unset { background: #f1f3f5; color: #8a94a0; }
   .basis { margin: 0 0 2px; color: #5b6470; font-size: 0.78rem; }
   .alert { margin: 2px 0; color: #8a5a00; background: #fff8e6; border-left: 3px solid #f0b429; padding: 3px 7px; font-size: 0.78rem; }
   .error { margin: 6px 0 0; color: #a12727; background: #fdecec; border-left: 3px solid #d64545; padding: 4px 8px; font-size: 0.8rem; }
-  .opts { margin: 6px 0; display: flex; flex-direction: column; gap: 3px; }
-  .opts label { display: flex; gap: 6px; align-items: flex-start; padding: 4px 6px; border: 1px solid transparent; border-radius: 5px; cursor: pointer; margin: 0; line-height: 1.3; }
-  .opts label.picked { background: #eef4ff; border-color: #b9cdf5; }
-  .opts.locked label { cursor: default; }
-  .opts input { margin-top: 2px; flex-shrink: 0; }
-  .sc { display: inline-block; min-width: 26px; font-weight: 700; color: #1d4ed8; }
+  .ans { margin: 6px 0; }
+  .answer { width: 100%; min-width: 0; font-size: 0.82rem; padding: 5px 6px; border: 1px solid #b9cdf5; border-radius: 6px; background: #fff; color: #1f2933; }
+  .answer:disabled { background: #f4f6f8; color: #6b7480; }
+  .echo { margin: 4px 0 0; padding: 4px 8px; background: #eef4ff; border-radius: 5px; font-size: 0.78rem; line-height: 1.35; }
+  .lead { margin: 8px 0 0; font-size: 0.78rem; font-weight: 600; color: #4a5663; }
   .locked-note { margin: 6px 0 2px; padding: 4px 8px; background: #f4f6f8; border-left: 3px solid #9aa3ad; color: #4a5663; font-size: 0.78rem; }
-  .legend { margin: 0; color: #6b7480; font-size: 0.76rem; }
   .sub { border-top: 1px dashed #e3e7ec; padding-top: 6px; margin-top: 6px; }
   .subhead { display: flex; justify-content: space-between; align-items: center; }
-  .drugs { max-height: 330px; overflow-y: auto; margin: 6px 0; border: 1px solid #eef0f3; border-radius: 6px; }
-  .drug { padding: 5px 7px; border-bottom: 1px solid #f1f3f5; display: grid; grid-template-columns: 1fr auto; gap: 2px 6px; align-items: center; }
-  .dn { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dm { grid-column: 1; color: #6b7480; font-size: 0.74rem; }
-  .drug select { grid-column: 2; grid-row: 1 / span 2; font-size: 0.78rem; }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; background: #a7b0bb; }
-  .dot.hepatotoxic { background: #1f5fa8; } .dot.not { background: #4a9a5b; }
+  .druginfo { margin: 6px 0 2px; color: #4a5663; font-size: 0.8rem; line-height: 1.45; }
+  .ctl { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
+  .ctl .answer { flex: 1; }
   .chk { display: flex; align-items: center; gap: 6px; margin: 6px 0 2px; cursor: pointer; }
-  .score-line { margin: 4px 0; }
-  .cause { border-top: 1px solid #f1f3f5; padding: 5px 0; display: grid; grid-template-columns: 1fr auto; gap: 1px 6px; }
-  .cn { font-weight: 600; grid-column: 1; }
-  .ce { grid-column: 1; color: #5b6470; font-size: 0.74rem; }
+  .cause { border-top: 1px solid #f1f3f5; padding: 5px 0; }
+  .cn { font-weight: 600; }
+  .ce { color: #5b6470; font-size: 0.74rem; }
   .ce.none { color: #8a94a0; font-style: italic; }
-  .cause select { grid-column: 2; grid-row: 1 / span 4; align-self: start; font-size: 0.78rem; }
-  .src { grid-column: 1; font-size: 0.72rem; color: #1f7a3d; }
+  .src { font-size: 0.72rem; color: #1f7a3d; }
+  .ai-pill { background: #efe9fd; color: #5b34b8; border: 1px solid #c9b8f2; border-radius: 10px; padding: 0 6px; font-size: 0.68rem; font-weight: 700; }
   .suggest { background: #f3f7fd; border-radius: 6px; padding: 6px 8px; margin: 8px 0 4px; font-size: 0.8rem; }
   textarea { width: 100%; font-size: 0.82rem; border: 1px solid #d5dbe2; border-radius: 6px; padding: 5px 7px; margin-top: 4px; resize: vertical; }
   .actions { display: flex; justify-content: flex-end; margin-top: 6px; }

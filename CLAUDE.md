@@ -60,7 +60,7 @@ File Upload (CSV/TSV/TXT)
 **3-Panel Layout in `/result`:**
 1. **Left Panel** - Patient list (clickable patient numbers)
 2. **Center Panel** - Drug chart visualization (timeline with grades, ICI drugs, ALT/AST ratios, and all drugs)
-3. **Right Panel** - Naranjo Algorithm Survey + Literature Search Chatbot
+3. **Right Panel** - RUCAM assessment (`lib/rucam/RucamPanel.svelte`, cohort mode) + Literature Search Chatbot
 
 ### Core Data Processing
 
@@ -91,11 +91,13 @@ File Upload (CSV/TSV/TXT)
 - Renders the timeline axis below the drug chart
 - Synchronized with DrugChart dimensions
 
-**Survey.svelte** ([lib/survey.svelte](frontend/src/lib/survey.svelte)):
-- Naranjo Algorithm questionnaire (10 questions)
-- Stores responses in localStorage keyed by patient number
-- Calculates causality score based on scoring rules
-- Includes note/memo field for each patient
+**Cohort/RUCAM code** (`frontend/src/lib/cohort/`, `frontend/src/lib/rucam/`):
+- RUCAM master xlsx is parsed in the browser; `PatientFigure.svelte` draws the SVG course figure (day 0 = first ICI dose)
+- `RucamForm.svelte` / `RucamPanel.svelte`: two versions (hepatocellular, cholestatic/mixed), item-level Confirm, "Cannot judge" locks the options
+- Rules come from the workbook sheets (scoring criteria, prefill, rules, display indicators, saved results); LiverTox grades from the NIH list JSON
+- Assessments are stored only in this browser (IndexedDB `dili_assist_rucam`)
+- **Using AI** (`AiBar.svelte`, `llm.js`, `AiReasonModal.svelte`, server route `routes/api/ai/+server.js`): fills items 4, 5, 7 through Ollama (`/api/chat`, JSON schema output). Backend is chosen in the AI settings: `server` (default for temporary hosting; the route forwards to `OLLAMA_ENDPOINT`, never logs prompts) or `local` (the evaluator's localhost; `isLoopback()` blocks any other address). Formal release: set `DEFAULT_BACKEND = 'local'` and delete `routes/api/ai/`. It fills only unanswered, unconfirmed items; AI answers get an "AI-filled" badge and a "?" icon (reason + confidence). Item 4 timing is computed in code and overrides contradicting model answers. The run, backend, model and whether the person kept the AI answer are saved with the assessment.
+- **Hard rule:** nothing may be sent to a server, except the temporary "Using AI" server backend above (the user allowed it for the hosting period); the UI is English only
 
 ### Chatbot Feature
 
@@ -133,17 +135,16 @@ The application expects uploaded files to contain these columns:
 - `parsedData` - All parsed patient records
 - `groupedPatientData` - Records grouped by patient_no
 
-**LocalStorage:**
-- `naranjoAlgorithmData` - Survey responses and scores per patient
-  - Structure: `{ [patient_no]: { totalScore, note, answers: {...} } }`
+**IndexedDB (browser only):**
+- `dili_assist_cohort` - loaded cohort; `dili_assist_rucam` - RUCAM assessments and their history
 
 ### Report Generation
 
 The `/result` page includes a report export feature that:
 1. Captures chart canvas as PNG
-2. Generates HTML with survey data from localStorage
+2. Generates HTML with patient demographics
 3. Creates downloadable ZIP file (using JSZip and file-saver)
-4. Includes patient demographics, charts, and survey results
+4. Includes patient demographics and charts
 
 ## Important Implementation Notes
 

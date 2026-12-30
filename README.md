@@ -1,14 +1,15 @@
 # DILI-Assist (CDM-Review)
 
-Medical data visualization and analysis system for Drug-Induced Liver Injury (DILI) research with AI-powered Naranjo Algorithm assessment.
+Medical data visualization and assessment tool for Drug-Induced Liver Injury (DILI) research. It shows each patient's course after immune checkpoint inhibitor (ICI) therapy and supports RUCAM (updated 2016) causality assessment. Everything runs in the browser; no patient data is sent to a server.
 
 ## Features
 
-- **Patient Data Visualization**: Interactive drug charts with timeline visualization
-- **AI-Powered Analysis**: Ollama integration with Gemma 3 12B for Naranjo Algorithm assessment
-- **Naranjo Algorithm Survey**: Standard causality assessment with AI reasoning support
-- **Literature Search Assistant**: PubMed integration for DILI research
-- **Report Generation**: Export patient reports with charts and survey results
+- **Patient Course Figure**: CTCAE grade strip, ICI dosing, ALT/AST, ALP/total bilirubin and co-medication bars colored by LiverTox grade, on a shared zoomable timeline (day 0 = first ICI dose)
+- **RUCAM Assessment**: Hepatocellular and cholestatic/mixed versions, auto-filled items with item-level confirmation, "Cannot judge" option, saved only in this browser (IndexedDB)
+- **Using AI (optional)**: one button fills items 4 (co-medications), 5 (alternative causes) and 7 (re-exposure) using an Ollama model (lab server or the evaluator's own computer); each AI answer has a "?" icon showing its reason and confidence
+- **LiverTox Grading**: Co-medications graded A–E*/X from the NIH LiverTox list (bundled JSON)
+- **Literature Search Assistant**: PubMed integration for DILI research (queries are sanitized first)
+- **Report Generation**: Export patient reports with charts
 
 ## Quick Start
 
@@ -30,30 +31,22 @@ docker compose up --build
 
 Access the application at `http://localhost:15465`
 
-## AI Features Setup
+## Data Input
 
-The AI reasoning feature uses Ollama with Gemma 3 12B model for on-premise inference.
+- **RUCAM master workbook (`.xlsx`)**: parsed in the browser (JSZip); this is the main input.
+- **CDM TSV/CSV upload (legacy)**: processed in the browser with DuckDB-wasm.
 
-### Ollama Setup
+Nothing you load or enter is transmitted to a server.
 
-Ollama is configured in `docker-compose.yml` and starts automatically with the application.
+## Local LLM
 
-```bash
-# Pull the Gemma 3 12B model
-docker exec -it cdm_review-ollama-1 ollama pull gemma3:12b
-```
+**Using AI button (in the web tool).** `frontend/src/lib/rucam/llm.js` asks an Ollama model. The AI settings (gear icon) choose where it runs:
+- **Lab server (default during temporary hosting):** the browser calls this app's own `/api/ai` route (`frontend/src/routes/api/ai/+server.js`), which forwards to the server's Ollama (`OLLAMA_ENDPOINT`, default `http://ollama:11434` from `compose.yml`; model `gemma3:12b-24k`). The question contains the patient's data, so it passes through the server. The route does not log or store it.
+- **This computer:** the browser calls Ollama at `http://localhost:11434` directly; only loopback addresses are accepted, and nothing goes to a server. If the page is not opened from `localhost`, start Ollama with `OLLAMA_ORIGINS` set to the page's address.
 
-### AI Configuration
+For the formal release, set `DEFAULT_BACKEND = 'local'` in `llm.js` and delete `src/routes/api/ai/`. AI only fills items that are not yet answered or confirmed; the evaluator reviews and confirms every item. Item 4 answers that contradict the timing rule (computed in code) are corrected and the correction is written in the reason.
 
-Edit `frontend/src/lib/ollama/config.js`:
-
-```javascript
-export const OLLAMA_CONFIG = {
-    useMockAI: false,  // Set to false to use real Ollama
-    model: 'gemma3:12b',
-    // ...
-};
-```
+**Offline experiments.** The older Ollama clients and prompts used for evaluation live in `eval/` (`eval/lib/site_ai/`) and run from the command line; see `eval/PROMPTS.md`.
 
 ## Project Structure
 
@@ -62,11 +55,13 @@ CDM_Review/
 ├── frontend/               # SvelteKit application
 │   ├── src/
 │   │   ├── lib/
-│   │   │   ├── ollama/            # Ollama AI integration
+│   │   │   ├── cohort/            # xlsx parsing, patient timeline, LiverTox, figure
+│   │   │   ├── rucam/             # RUCAM criteria, scoring, forms, storage, llm.js (Using AI)
 │   │   │   ├── literatureAssistant/  # Literature search assistant
 │   │   │   └── *.svelte           # UI components
 │   │   └── routes/        # Pages
 │   └── static/            # Static assets
+├── eval/                  # Offline evaluation scripts (Ollama clients in eval/lib/site_ai)
 ├── nginx/                 # Nginx configuration
 └── docker-compose.yml     # Docker setup
 ```
@@ -81,9 +76,9 @@ CDM_Review/
 - **Frontend**: SvelteKit with adapter-node
 - **UI Library**: yesvelte
 - **Data Processing**: DuckDB-wasm (in-browser SQL)
-- **AI**: Ollama with Gemma 3 12B (quantized)
+- **Spreadsheet input**: JSZip (in-browser xlsx parsing)
 - **Deployment**: Docker + nginx
-- **Charts**: Custom canvas-based visualizations
+- **Charts**: SVG patient figure (new) and canvas drug chart (legacy upload)
 
 ## Development
 
@@ -123,9 +118,9 @@ See the About page in the application for detailed data extraction instructions.
 ## Security & Privacy
 
 - **Client-side Processing**: All patient data processing happens in-browser using DuckDB-wasm
-- **On-premise AI**: AI inference runs locally via Ollama (no external API calls)
-- **PHI Sanitization**: Protected health information is sanitized before any external API calls
-- **No Server Storage**: Patient data is never stored on the server
+- **Browser only**: xlsx parsing, figures, RUCAM scoring and storage all happen in the browser. The only exception is the optional "Using AI" button set to "Lab server" (temporary hosting), which sends that patient's data to the server's Ollama
+- **PHI Sanitization**: Literature-search queries are sanitized before any external API call
+- **No Server Storage**: Patient data and assessments are never stored on the server
 
 ## License
 
@@ -144,4 +139,4 @@ For issues and questions:
 
 ---
 
-**Note**: This application is for research purposes. AI-generated assessments should be reviewed by qualified medical professionals.
+**Note**: This application is for research purposes. Assessments should be reviewed by qualified medical professionals.

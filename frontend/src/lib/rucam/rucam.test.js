@@ -7,6 +7,7 @@ import { parseMaster, isMasterRows } from '../cohort/master.js';
 import { categoryOf, injuryFromR, versionForInjury, optionsFor, itemsFor, suggestAlternativeCauses, CAUSES, VERSION_IDS } from './criteria.js';
 import { prefill } from './prefill.js';
 import { scoreOf, item3Score, totalScore, confirmBlocker, optionScore } from './scoring.js';
+import { isLoopback, buildItem4Request, parseItem4, buildItem5Request, parseItem5, buildItem7Request, parseItem7 } from './llm.js';
 import { parseTests, nearestToOnset, relativeToOnset, evidenceTables, causeEvidence, show } from './evidence.js';
 
 const XLSX_PATH = process.env.RUCAM_XLSX ?? fileURLToPath(new URL('../../../static/update/RUCAM_마스터파일_간독성162명.xlsx', import.meta.url));
@@ -34,12 +35,12 @@ test('손상 유형: R 5 이상 간세포형, 2 초과 5 미만 혼합형, 2 이
 
 test('선택지: 두 버전의 배점이 채점 기준 시트와 같다', () => {
   const h = optionsFor('hepatocellular'), c = optionsFor('cholestatic');
-  assert.deepEqual(h['2'].map((o) => o.score), [3, 2, 0, -2]);
+  assert.deepEqual(h['2'].map((o) => o.score), [3, 2, 0, 0, -2], '논문 Table 2는 0점 행이 둘이다');
   assert.deepEqual(c['2'].map((o) => o.score), [2, 1, 0]);
   assert.deepEqual(h['7'].map((o) => o.score), [3, 1, -2, 0]);
   assert.deepEqual(h['1'].map((o) => o.score), [2, 1, 1, 'NA']);
   assert.match(h['1'][2].label, /15 days/); assert.match(c['1'][2].label, /30 days/);
-  assert.deepEqual(h['4'].map((o) => o.score), [0, -1, -2, -3]);
+  assert.deepEqual(h['4'].map((o) => o.score), [0, 0, -1, -2, -3], '논문 4번은 5개 행 (0, 0, -1, -2, -3)');
   assert.deepEqual(h['5'].map((o) => o.score), [2, 1, 0, -2, -3]);
   assert.deepEqual(h['6'].map((o) => o.score), [2, 1, 0]);
   assert.equal(itemsFor('hepatocellular').find((i) => i.id === '3').parts.includes('3_pregnancy'), false, '임신은 간세포형에 없다');
@@ -53,7 +54,7 @@ test('합계: 손으로 계산한 사례', () => {
     '1': done({ optionId: '1_early' }),                                // +2
     '2': done({ optionId: '2_h3' }),                                   // +3
     '3_alcohol': { optionId: '3_alc_0' }, '3_age': { optionId: '3_age_1' }, '3': done(), // 0 + 1
-    '4': done({ touched: true, drugs: { a: -1, b: -2, c: 0 } }),       // 가장 낮은 -2
+    '4': done({ optionId: '4_m2' }),                                   // -2
     '5': done({ optionId: '5_1' }),                                    // +1
     '6': done({ optionId: '6_2' }),                                    // +2
     '7': done({ optionId: '7_0' })                                     // 0
@@ -74,10 +75,13 @@ test('합계: 손으로 계산한 사례', () => {
   assert.equal(scoreOf(V, '2', { optionId: '2_h3', cannotJudge: true }), 0);
 });
 
-test('4번: 약을 살펴보지 않았으면 점수가 없고, 의심 약이 없다고 확인하면 0점', () => {
-  assert.equal(scoreOf('hepatocellular', '4', { drugs: {} }), null);
-  assert.equal(scoreOf('hepatocellular', '4', { touched: true, drugs: {} }), 0);
-  assert.equal(scoreOf('hepatocellular', '4', { touched: true, drugs: { x: -3, y: -1 } }), -3);
+test('4번: 논문의 행 하나를 고르는 문항 (약마다 고르지 않는다)', () => {
+  assert.equal(scoreOf('hepatocellular', '4', { optionId: null }), null);
+  assert.equal(scoreOf('hepatocellular', '4', { optionId: '4_inc' }), 0);
+  assert.equal(scoreOf('hepatocellular', '4', { optionId: '4_m1' }), -1);
+  assert.equal(scoreOf('hepatocellular', '4', { optionId: '4_m3' }), -3);
+  assert.match(confirmBlocker('hepatocellular', '4', { '4': { optionId: null } }, {}), /Select an answer/);
+  assert.equal(confirmBlocker('hepatocellular', '4', { '4': { optionId: '4_m2' } }, {}), null);
 });
 
 test('확정 단추를 막는 경우', () => {
@@ -197,4 +201,175 @@ test('검사 결과 원문의 한국어 표현을 영어로 바꾼다', () => {
 
 test('5번: 답을 고르기 전에 원인 12가지를 먼저 판단하라고 안내한다', () => {
   assert.match(confirmBlocker('hepatocellular', '5', { '5': { causes: {}, optionId: null } }, {}), /Judge all 12 causes \(12 left\)/);
+});
+
+// ---------- Using AI (llm.js) ----------
+test('AI 주소는 이 컴퓨터(loopback)만 허용한다', () => {
+  for (const ok of ['http://localhost:11434', 'http://127.0.0.1:11434', 'http://127.0.0.5:1', 'http://[::1]:11434']) assert.equal(isLoopback(ok), true, ok);
+  for (const bad of ['http://10.0.0.5:11434', 'http://ollama:11434', 'https://example.com', 'http://localhost.evil.com', 'ftp://localhost', 'not a url', '']) assert.equal(isLoopback(bad), false, bad);
+});
+
+test('4번 AI 질문과 답 읽기: 행 하나를 고르고, -3은 -2로, 근거 약 id만 받는다', () => {
+  const drugs = [{ name: 'Drug A', label: 'Drug A', category: 'hepatotoxic', grade: 'B', first: 10, last: 30 }, { name: 'Drug B', label: 'Drug B', category: 'unknown', grade: 'Not in list', first: 5, last: 8 }];
+  const req = buildItem4Request({ versionId: 'hepatocellular', onset: 35, drugs });
+  assert.deepEqual([...req.ids.keys()], ['d1', 'd2']);
+  assert.match(req.user, /"days_from_last_use_to_onset":5/);
+  assert.match(req.system, /more than 15 days before onset/);
+  assert.match(buildItem4Request({ versionId: 'cholestatic', onset: 35, drugs }).system, /more than 30 days before onset/);
+  assert.deepEqual(req.schema.properties.option.enum, ['4_inc', '4_m1', '4_m2']);
+  assert.deepEqual(req.schema.properties.drug_ids.items.enum, ['d1', 'd2']);
+  const p = parseItem4({ option: '4_m3', drug_ids: ['d1', 'd9', 'd2'], reason: ' known ', confidence: 'high' }, req.ids, req.facts);
+  assert.equal(p.optionId, '4_m2', '-3은 줄 수 없다');
+  assert.deepEqual(p.keyDrugs, ['Drug A'], '모르는 id와, 시간이 맞지 않는 Drug B는 근거에서 뺀다');
+  assert.equal(p.confidence, 'High');
+  assert.match(p.reason, /^known \[Some drugs named/, '근거에서 뺀 약이 있으면 이유에 알린다');
+  assert.equal(parseItem4({ option: '4_m2', drug_ids: ['d1'], reason: 'known', confidence: 'High' }, req.ids, req.facts).reason, 'known', '규칙과 맞으면 이유를 그대로 둔다');
+  assert.throws(() => parseItem4({ option: '4_x' }, req.ids, req.facts), /valid row/);
+  assert.equal(parseItem4({ option: '4_m1', reason: 'r', confidence: 'weird' }, req.ids).confidence, 'Low');
+});
+
+test('4번 AI 답은 시간·등급 규칙에 어긋나면 규칙대로 고치고 이유에 적는다', () => {
+  const mk = (arr) => buildItem4Request({ versionId: 'cholestatic', onset: 13, drugs: arr.map(([name, category, last]) => ({ name, label: name, category, grade: 'A', first: 1, last })) });
+  // 시간이 맞는 약이 없다 -> 0
+  let r = mk([['Old', 'hepatotoxic', -29], ['Old2', 'unknown', -30]]);
+  assert.match(r.user, /"time_to_onset":"incompatible"/);
+  let p = parseItem4({ option: '4_m2', drug_ids: ['d1'], reason: 'tox', confidence: 'High' }, r.ids, r.facts);
+  assert.equal(p.optionId, '4_inc'); assert.match(p.reason, /Set to "Incompatible time to onset \(0\)" by rule/);
+  // 시간이 맞는 약이 있고 그중 간독성 약이 있다 -> -2 이상 (모델이 -1이라 해도 올린다)
+  r = mk([['Tox', 'hepatotoxic', 13], ['Safe', 'not', 13]]);
+  p = parseItem4({ option: '4_m1', drug_ids: ['d1'], reason: 'r', confidence: 'Medium' }, r.ids, r.facts);
+  assert.equal(p.optionId, '4_m2'); assert.match(p.reason, /by rule/);
+  // 시간이 맞지만 간독성 약이 아니다 -> -1 (모델이 -2라 해도 내린다)
+  r = mk([['Safe', 'not', 13], ['Old', 'hepatotoxic', -40]]);
+  p = parseItem4({ option: '4_m2', drug_ids: ['d1'], reason: 'r', confidence: 'High' }, r.ids, r.facts);
+  assert.equal(p.optionId, '4_m1');
+  // LiverTox에 없는 약이라도 모델이 시간이 맞는 그 약을 근거로 들면 -2를 인정한다
+  r = mk([['Mystery', 'unknown', 13]]);
+  p = parseItem4({ option: '4_m2', drug_ids: ['d1'], reason: 'known hepatotoxin', confidence: 'Medium' }, r.ids, r.facts);
+  assert.equal(p.optionId, '4_m2'); assert.doesNotMatch(p.reason, /by rule/);
+  // 모델이 시간이 맞지 않는 약을 근거로 들면 근거 목록에서 빼고 이유에 알린다
+  r = mk([['Good', 'hepatotoxic', 13], ['Old', 'hepatotoxic', -40]]);
+  p = parseItem4({ option: '4_m2', drug_ids: ['d2', 'd1'], reason: 'both fit', confidence: 'High' }, r.ids, r.facts);
+  assert.deepEqual(p.keyDrugs, ['Good']); assert.match(p.reason, /do not fit the timing or LiverTox rule/);
+  // 근거 약을 하나도 안 들면 규칙으로 찾은 약을 쓴다
+  p = parseItem4({ option: '4_m2', drug_ids: [], reason: 'x', confidence: 'Low' }, r.ids, r.facts);
+  assert.deepEqual(p.keyDrugs, ['Good']);
+  // 한 버전은 15일, 다른 버전은 30일 기준
+  const d20 = [{ name: 'D', label: 'D', category: 'unknown', grade: 'Not in list', first: -20, last: -10 }]; // onset 13 -> 23일 전
+  assert.equal(buildItem4Request({ versionId: 'hepatocellular', onset: 13, drugs: d20 }).facts.get('D').compatible, false);
+  assert.equal(buildItem4Request({ versionId: 'cholestatic', onset: 13, drugs: d20 }).facts.get('D').compatible, true);
+});
+
+test('5번 AI: 영상은 배제로 답해도 No data, 형식이 틀린 항목은 버린다', () => {
+  const ids = CAUSES.map((c) => c.id);
+  const p = parseItem5({ alternative_highly_probable: false, causes: [{ id: 'imaging', judgement: 'ruled_out', reason: 'r', confidence: 'High' }, { id: 'hav', judgement: 'ruled_out', reason: 'neg', confidence: 'Medium' }, { id: 'hbv', judgement: 'maybe', reason: '', confidence: 'High' }, { id: 'zzz', judgement: 'ruled_out' }] }, ids);
+  assert.deepEqual(p.judgements, { imaging: 'no_data', hav: 'ruled_out' });
+  assert.equal(p.highlyProbable, false);
+  assert.throws(() => parseItem5({ causes: [] }, ids), /did not judge/);
+});
+
+test('7번 AI: 선택지 id만 받는다', () => {
+  assert.equal(parseItem7({ option: '7_3', reason: 'doubled', confidence: 'high' }, 'hepatocellular').optionId, '7_3');
+  assert.throws(() => parseItem7({ option: '7_9' }, 'hepatocellular'), /valid option/);
+});
+
+test('AI 질문 글에 한글이 없고, 환자 번호가 들어가지 않는다', needData, () => {
+  const h = patients.find((p) => typeof p.fields.r7_redose_day === 'number') ?? patients[0];
+  const f = h.fields;
+  const dr = [{ name: 'Drug A', label: 'Drug A', category: 'hepatotoxic', grade: 'A', first: 1, last: 2 }];
+  const reqs = [
+    buildItem4Request({ versionId: 'hepatocellular', onset: f.onset_day, drugs: dr }),
+    buildItem5Request({ fields: f, causes: CAUSES }),
+    buildItem7Request({ versionId: versionForInjury(f.injury_type), fields: f, drugsBefore: dr, drugsAtRedose: dr })
+  ];
+  for (const r of reqs) {
+    const text = `${r.system}\n${r.user}\n${JSON.stringify(r.schema)}`;
+    assert.ok(!HAN.test(text), '한글 없음');
+    assert.ok(!text.includes(h.study_id), '환자 번호 없음');
+  }
+  assert.equal(reqs[1].schema.properties.causes.items.properties.id.enum.length, 12);
+});
+
+test('AI 답이 {id: {...}} 모양이어도 읽는다 (schema를 지키지 않는 모델 대비)', () => {
+  const q = parseItem5({ causes: { hav: { judgement: 'ruled_out', reason: 'neg', confidence: 'High' } } }, ['hav', 'hbv']);
+  assert.deepEqual(q.judgements, { hav: 'ruled_out' });
+});
+
+// 논문(Danan & Teschke 2016, Table 2·3)의 문구를 그대로 쓰는지. 의도한 차이는 아래 주석에 적었다.
+test('선택지 문구가 논문 표와 같다 (논문 행 문구 그대로)', () => {
+  const h = optionsFor('hepatocellular'), c = optionsFor('cholestatic');
+  const labels = (o, k) => o[k].map((x) => x.label);
+  // 1번: 논문에 없는 마지막 'Not applicable'(마스터 파일 규칙)은 제외하고 비교. 담즙정체형의 '중단 후' 행은 논문 페이지에 일수가 빠져 있어 간세포형과 같은 구조로 썼다.
+  assert.deepEqual(labels(h, '1').slice(0, 2), ['5–90 days (rechallenge: 1–15 days)', '<5 or >90 days (rechallenge: >15 days)']);
+  assert.deepEqual(labels(c, '1').slice(0, 2), ['5–90 days (rechallenge: 1–90 days)', '<5 or >90 days (rechallenge: >90 days)']);
+  assert.match(labels(h, '1')[2], /≤15 days \(except for slowly metabolized chemicals: >15 days\)/);
+  assert.deepEqual(labels(h, '2'), ['Decrease ≥ 50% within 8 days', 'Decrease ≥ 50% within 30 days', 'No information or continued drug use', 'Decrease ≥ 50% after the 30th day', 'Decrease < 50% after the 30th day or recurrent increase']);
+  assert.deepEqual(labels(c, '2'), ['Decrease ≥ 50% within 180 days', 'Decrease < 50% within 180 days', 'No information, persistence, increase, or continued drug/herb use']);
+  assert.deepEqual(labels(h, '3_alcohol'), ['Alcohol use (current drinks/d: >2 for women, >3 for men)', 'Alcohol use (current drinks/d: ≤2 for women, ≤3 for men)']);
+  assert.deepEqual(labels(h, '3_age'), ['Age ≥ 55 years', 'Age < 55 years']);
+  assert.equal(labels(c, '3_pregnancy')[0], 'Pregnancy');
+  assert.deepEqual(labels(h, '4'), ['None or no information', 'Concomitant drug/herb with incompatible time to onset', 'Concomitant drug/herb with compatible or suggestive time to onset', 'Concomitant drug/herb known as hepatotoxin and with compatible or suggestive time to onset', 'Concomitant drug/herb with evidence for its role in this case (positive rechallenge or validated test)']);
+  assert.deepEqual(labels(h, '5'), ['All causes—groups I and II—reasonably ruled out', 'The 7 causes of group I ruled out', '6 or 5 causes of group I ruled out', 'Less than 5 causes of group I ruled out', 'Alternative cause highly probable']);
+  assert.deepEqual(labels(h, '6'), ['Reaction labelled in the product characteristics', 'Reaction published but unlabelled', 'Reaction unknown']);
+  assert.deepEqual(labels(h, '7'), ['Doubling of ALT with the drug/herb alone, provided ALT below 5N before reexposure', 'Doubling of ALT with the drug(s)/herb(s) already given at the time of first reaction', 'Increase of ALT but less than N in the same conditions as for the first administration', 'Other situations']);
+  assert.equal(labels(c, '7')[0], 'Doubling of ALP with the drug/herb alone, provided ALP below 2N before reexposure');
+  // 문항 제목
+  const t = (v) => Object.fromEntries(itemsFor(v).map((i) => [i.id, i.title]));
+  assert.equal(t('hepatocellular')['2'], 'Course of ALT after cessation of the drug/herb');
+  assert.equal(t('cholestatic')['2'], 'Course of ALP after cessation of the drug/herb');
+  assert.equal(t('hepatocellular')['4'], 'Concomitant drug(s)/herb(s)');
+  assert.equal(t('cholestatic')['4'], 'Concomitant use of drug(s)/herb(s)');
+  assert.equal(CAUSES.length, 12);
+  assert.equal(CAUSES.find((x) => x.id === 'alcohol').label, 'Alcoholism (AST/ALT ≥ 2)');
+});
+
+test('2번 간세포형: 30일 뒤에 50% 줄었으면 논문의 "after the 30th day" 행, 자료가 없으면 "No information" 행', needData, () => {
+  const base = patients.find((p) => p.fields.injury_type === 'HEPATOCELLULAR').fields;
+  assert.equal(prefill({ ...base, r2_days_to_fall50: 45 }, 'hepatocellular')['2'].optionId, '2_h0b');
+  assert.equal(prefill({ ...base, r2_days_to_fall50: '자료없음' }, 'hepatocellular')['2'].optionId, '2_h0');
+  assert.equal(prefill({ ...base, r2_days_to_fall50: 8 }, 'hepatocellular')['2'].optionId, '2_h3');
+});
+
+// ---------- 2번: 스테로이드·UDCA (논문 5.3.2) ----------
+import { maskingKind, maskingUse, dechallengeWindow } from './steroids.js';
+
+test('스테로이드·UDCA 이름 찾기: 전신 약만, 흡입·바르는 약과 무기질 코르티코이드는 제외', () => {
+  for (const n of ['dexamethasone', 'methylprednisolone', 'prednisolone', 'hydrocortisone', 'triamcinolone', 'budesonide', 'betamethasone']) assert.equal(maskingKind(n), 'steroid', n);
+  for (const n of ['ursodeoxycholate', 'pancreatin + simethicone + ursodeoxycholate', 'ursodiol']) assert.equal(maskingKind(n), 'udca', n);
+  for (const n of ['fluticasone + formoterol', 'mometasone', 'clobetasol', 'fludrocortisone', 'atorvastatin', '[GODE-C] 7 ingredients']) assert.equal(maskingKind(n), null, n);
+});
+
+test('수치가 떨어진 기간 안에 쓴 스테로이드·UDCA만 센다', () => {
+  const comed = [
+    { name: 'methylprednisolone', label: 'methylprednisolone', ranges: [[92, 105], [113, 177]] },
+    { name: 'prednisolone', label: 'prednisolone', ranges: [[42, 57]] }, // 최고일 전에 끝남
+    { name: 'dexamethasone', label: 'dexamethasone', ranges: [[168, 168]] }, // 한참 뒤
+    { name: 'atorvastatin', label: 'atorvastatin', ranges: [[0, 200]] }
+  ];
+  const win = dechallengeWindow({ r2_peak_day: 92, r2_fall50_day: 103 }, 30);
+  assert.deepEqual(win, { from: 92, to: 103 });
+  const m = maskingUse(comed, win.from, win.to);
+  assert.deepEqual(m.map((x) => [x.name, x.first, x.last]), [['methylprednisolone', 92, 103]]);
+  assert.deepEqual(dechallengeWindow({ r2_peak_day: 92, r2_fall50_day: '감소없음' }, 30), { from: 92, to: 122 }, '줄지 않았으면 점수를 주는 기간(30일)까지');
+  assert.deepEqual(dechallengeWindow({ r2_peak_day: 10, r2_fall50_day: 400 }, 180), { from: 10, to: 190 });
+});
+
+test('2번 자동 채움: 수치가 떨어진 기간에 스테로이드를 썼으면 +3·+2 대신 0점("No information")', needData, () => {
+  const p = patients.find((x) => x.study_id === 'P0563');
+  const f = p.fields; // 간세포형, 최고일 92, 50% 감소 103(11일 뒤) -> 스테로이드 없이는 +2
+  const without = prefill(f, 'hepatocellular', { comed: [] })['2'];
+  assert.equal(without.optionId, '2_h2');
+  const comed = [{ name: 'methylprednisolone', label: 'methylprednisolone', ranges: [[92, 105]] }];
+  const withSteroid = prefill(f, 'hepatocellular', { comed })['2'];
+  assert.equal(withSteroid.optionId, '2_h0');
+  assert.ok(withSteroid.basis.some((b) => /methylprednisolone \(days 92 to 103\)/.test(b)));
+  assert.ok(withSteroid.basis.some((b) => /fall alone would give: Decrease ≥ 50% within 30 days/.test(b)));
+  assert.ok(withSteroid.alerts.some((a) => /only 0 points/.test(a)));
+  // 다른 탭(이 환자의 유형이 아닌 버전)에서는 채우지 않으므로 건드리지 않는다
+  assert.equal(prefill(f, 'cholestatic', { comed })['2'].optionId, null);
+  // 기간 밖의 스테로이드는 영향이 없다
+  assert.equal(prefill(f, 'hepatocellular', { comed: [{ name: 'dexamethasone', label: 'dexamethasone', ranges: [[168, 168]] }] })['2'].optionId, '2_h2');
+  // 확정할 때: +2로 바꾸려면 이유가 필요하다
+  const prefilled = { '2': withSteroid };
+  assert.match(confirmBlocker('hepatocellular', '2', { '2': { optionId: '2_h2' } }, prefilled), /Write the reason/);
 });

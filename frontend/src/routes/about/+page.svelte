@@ -182,7 +182,7 @@
             <El row tag="h1">*️⃣ How to use DILI-Assist </El>
             <img src="/about/1.png" alt="input page" style="width: 85%; height: auto; margin-top: 45px;" />
             <El row tag="p" style="font-size: 16px; font-weight: 400; color: #333; margin-top: 5px;">
-              1️⃣ Click the file upload area or drag and drop to select CDM data in TXT, CSV, or TSV format. The system will automatically detect the file format.
+              1️⃣ Click the file upload area or drag and drop to select a file in TXT, CSV, TSV, or XLSX format (for example, the RUCAM master file in XLSX format). The file is read only in your browser and is never uploaded to a server. The system will automatically detect the file format.
             </El>
 
             <img src="/about/2.png" alt="input page" style="width: 85%; height: auto; margin-top: 45px;" />
@@ -195,21 +195,20 @@
             <p style="font-size: 16px; font-weight: 400; color: #333; margin-top: 45px; padding: 0;">
               4️⃣ When the result page appears, select the patient you want to view from the patient list on the left.<br />
               *️⃣ Using NIH reference data, drugs are color-coded: drugs that can cause hepatotoxicity are shown in blue, while drugs that do not cause hepatotoxicity are shown in green.<br />
-              5️⃣ The right panel provides two causality assessment tools: <strong>Naranjo Algorithm</strong> and <strong>WHO-UMC</strong>. Use the tabs at the top of the survey panel to switch between them. The Naranjo Algorithm confirms causality through 10 questions, and the WHO-UMC system evaluates causality through 5 questions. Select the answer that matches your assessment for each question.<br />
-              6️⃣ Click the 'AI Analysis' button to see AI-generated survey responses based on patient data. This is available for both the Naranjo Algorithm (Questions 3-5) and all WHO-UMC questions.
+              5️⃣ The right panel is the <strong>RUCAM (updated 2016)</strong> causality assessment, with two tabs: <strong>Hepatocellular</strong> and <strong>Cholestatic / mixed</strong>. The tab that matches the patient's injury type (from the R value) opens first, and you can open the other tab to assess the same patient with that version.<br />
+              6️⃣ Items that the data can answer are filled in beforehand and marked <strong>Auto-filled</strong>. Items that need a person (alcohol, concomitant drugs, alternative causes) are left blank and show the evidence to judge from.
             </p>
 
-            <img src="/about/4.png" alt="survey page" style="width: 85%; height: auto; margin-top: 45px;" />
-            <El row tag="p" style="font-size: 16px; font-weight: 400; color: #333; margin-top: 5px;">
-              7️⃣ AI-selected answers are marked with an 'AI' badge on the right side of the answer.<br />
-              8️⃣ Click the '?' icon next to each question to view the AI's reasoning and confidence level.<br />
-              9️⃣ The results of Naranjo and WHO-UMC questionnaire are automatically calculated based on your selections.<br />
-              🔟 Click the Submit button to save your responses and notes, which will be included in downloaded reports.
+            <El row tag="p" style="font-size: 16px; font-weight: 400; color: #333; margin-top: 45px;">
+              7️⃣ For each of the seven items, check the evidence, change the answer if you disagree (you must give a reason for changing an auto-filled answer), and press <strong>Confirm</strong>. Tick <strong>Cannot judge</strong> if the item cannot be judged: it then scores 0 and needs a reason.<br />
+              8️⃣ The evidence tables under the chart show the alcohol and virus test closest to onset and the diagnoses up to onset. "No record" does not mean negative or ruled out.<br />
+              9️⃣ Once all seven items are confirmed, the total score and the category (excluded, unlikely, possible, probable, highly probable) appear. If item 1 is not applicable, the total is "Not applicable".<br />
+              🔟 Click <strong>Submit</strong> to save the assessment. Everything is stored only in your browser and is never sent to a server.
             </El>
 
             <p style="font-size: 16px; font-weight: 400; color: #333; margin-top: 45px; padding: 0;">
-              <img src="/about/number11.png" alt="11" style="width: 18.5px; height: 19.5px; display: inline-block; margin-right: 8px; vertical-align: middle;"/>Click 'Export This Data' to download the currently selected patient's chart and Naranjo survey results as an HTML file.<br />
-              <img src="/about/number12.png" alt="12" style="width: 18.5px; height: 19.5px; display: inline-block; margin-right: 8px; vertical-align: middle;"/>Click 'Export All Data' to download HTML files for all patients as a ZIP file.<br />
+              <img src="/about/number11.png" alt="11" style="width: 18.5px; height: 19.5px; display: inline-block; margin-right: 8px; vertical-align: middle;"/>Click 'Export This Figure (PNG)' to save the currently selected patient's chart as an image.<br />
+              <img src="/about/number12.png" alt="12" style="width: 18.5px; height: 19.5px; display: inline-block; margin-right: 8px; vertical-align: middle;"/>Click 'Export All Data' (shown for CDM uploads only) to download HTML files for all patients as a ZIP file.<br />
               <img src="/about/number13.png" alt="13" style="width: 18.5px; height: 19.5px; display: inline-block; margin-right: 8px; vertical-align: middle;"/>Click the icon at the bottom left to open the PubMed literature search assistant.
 
             </p>

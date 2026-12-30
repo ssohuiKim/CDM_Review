@@ -5,6 +5,7 @@
   import { buildTimeline } from '../cohort/timeline.js';
   import { VERSIONS, VERSION_IDS, versionForInjury, INJURY_LABEL } from './criteria.js';
   import RucamForm from './RucamForm.svelte';
+  import AiBar from './AiBar.svelte';
 
   export let patient;
   export let livertox;
@@ -30,6 +31,12 @@
         last: Math.min(onset, Math.max(...inWindow.map((r) => r[1])))
       };
     });
+  // 7번 항목: 재투여 14일 전부터 30일 뒤까지 쓴 약 (처음 반응 때와 같은 약인지 비교하는 데 쓴다)
+  $: redoseDay = patient.fields.r7_redose_day;
+  $: redoseDrugs = typeof redoseDay === 'number'
+    ? tl.comed.filter((d) => d.ranges.some(([a, b]) => b >= redoseDay - 14 && a <= redoseDay + 30)).map((d) => ({ name: d.name, label: d.label, category: d.category, grade: d.grade }))
+    : [];
+  let form;
   $: r = patient.fields.r_ratio;
   $: rText = typeof r === 'number' ? (r >= 10 ? r.toFixed(0) : r.toFixed(1)) : '?';
 </script>
@@ -50,7 +57,8 @@
     {#if active !== suggested}Items 2 and 7 are not auto-filled on this tab because the prepared values use {patient.fields.r2_test}.{/if}
   </p>
   {#key `${patient.study_id}|${active}`}
-    <RucamForm {patient} versionId={active} {drugs} />
+    <AiBar run={(cfg, onProgress) => form.runAi(cfg, onProgress)} />
+    <RucamForm bind:this={form} {patient} versionId={active} {drugs} {redoseDrugs} comed={tl.comed} />
   {/key}
 </div>
 

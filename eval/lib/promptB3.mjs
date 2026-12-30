@@ -1,7 +1,7 @@
 // B3 프롬프트: 질문 + 원자료 타임라인만 준다. 판정 규칙, 평가 창, 거리 계산, 코드의 결론은 넣지 않는다.
 // (평가 전용 — 사이트 프롬프트는 건드리지 않는다)
 import { ICI_LIST, computeChartFacts, buildAiPatientData, classifyDrugs } from '../../frontend/src/lib/patientFacts.js';
-import { NARANJO_QUESTIONS } from '../../frontend/src/lib/ollama/OllamaClient.js';
+import { NARANJO_QUESTIONS } from './site_ai/OllamaClient.js';
 
 const DAY_MS = 86400000;
 const SYSTEM = `You are a clinical pharmacology expert assessing drug-induced liver injury (DILI) in a patient treated with immune checkpoint inhibitors (ICI).
