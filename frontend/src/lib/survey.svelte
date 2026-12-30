@@ -6,6 +6,7 @@
     import QuestionReasoningModal from "./QuestionReasoningModal.svelte";
     import { drugClassification, chartComputedData } from "./duckdb.js";
     import WhoUmcSurvey from "./WhoUmcSurvey.svelte";
+    import { buildAiPatientData } from "./patientFacts.js";
 
     export let selectedPatient;
     export let patientData;
@@ -296,164 +297,10 @@
 
             console.log('Patient records:', records);
 
-            // Extract unique drugs from all records
-            const allDrugs = [...new Set(records.map(r => r.drug_name).filter(Boolean))];
-
-            // Get pre-computed data from DrugChart via shared store
-            const chartData = $chartComputedData;
-            const classification = $drugClassification;
-
-            // Use pre-computed ICI data from DrugChart (more accurate with ICI_lasting effect duration)
-            const iciDrugs = chartData.iciDrugs && chartData.iciDrugs.length > 0
-                ? chartData.iciDrugs
-                : [...new Set(records.filter(r => r.ICI_lasting).map(r => r.drug_name).filter(Boolean))];
-
-            // Use pre-computed grade changes from DrugChart
-            const gradeChanges = chartData.gradeChanges && chartData.gradeChanges.length > 0
-                ? chartData.gradeChanges
-                : extractGradeChanges(records);
-
-            // All grade data points (not deduplicated) for Q3 window checks
-            const allGradeData = chartData.allGradeData || [];
-
-            // Use pre-computed ICI exposure periods from DrugChart (includes effect duration!)
-            const iciExposurePeriods = chartData.iciExposurePeriods && Object.keys(chartData.iciExposurePeriods).length > 0
-                ? chartData.iciExposurePeriods
-                : computeICIExposurePeriods(records);
-
-            // Use pre-computed totalDays from DrugChart
-            const totalDays = chartData.totalDays || Math.max(...records.map(r => r.day_num || 0));
-
-            // Extract all unique grades
-            const grades = [...new Set(
-                records
-                    .map(r => r.grade)
-                    .filter(g => g !== null && g !== undefined && g !== "-1")
-            )];
-
-            // Build drug timeline
-            const drugTimeline = {};
-            records.forEach(r => {
-                const dayNum = r.day_num || 0;
-                const drugName = r.drug_name;
-                const isICI = !!r.ICI_lasting;
-
-                if (drugName) {
-                    if (!drugTimeline[drugName]) {
-                        drugTimeline[drugName] = { startDay: dayNum, endDay: dayNum, isICI: isICI };
-                    } else {
-                        drugTimeline[drugName].endDay = Math.max(drugTimeline[drugName].endDay, dayNum);
-                        drugTimeline[drugName].startDay = Math.min(drugTimeline[drugName].startDay, dayNum);
-                    }
-                }
-            });
-
-            // Get toxic/safe drugs from shared store (set by DrugChart.svelte)
-            const toxicDrugs = classification.toxic || [];
-            const safeDrugSet = new Set(classification.safe || []);
-            const toxicIdToIngredient = classification.toxicIdToIngredient || {};
-
-            // Build individual exposure periods for toxic drugs using drug_concept_id matching
-            const toxicDaysMap = {};
-            records.forEach(r => {
-                if (r.day_num == null) return;
-                const ingredient = toxicIdToIngredient[String(r.drug_concept_id)];
-                if (ingredient) {
-                    if (!toxicDaysMap[ingredient]) toxicDaysMap[ingredient] = [];
-                    toxicDaysMap[ingredient].push(r.day_num);
-                }
-            });
-
-            const toxicExposurePeriods = {};
-            for (const [drugName, days] of Object.entries(toxicDaysMap)) {
-                const uniqueDays = [...new Set(days)].sort((a, b) => a - b);
-                const periods = [];
-                let periodStart = uniqueDays[0];
-                let periodEnd = uniqueDays[0];
-                for (let i = 1; i < uniqueDays.length; i++) {
-                    if (uniqueDays[i] - periodEnd <= 1) {
-                        periodEnd = uniqueDays[i];
-                    } else {
-                        periods.push({ start: periodStart, end: periodEnd });
-                        periodStart = uniqueDays[i];
-                        periodEnd = uniqueDays[i];
-                    }
-                }
-                periods.push({ start: periodStart, end: periodEnd });
-                toxicExposurePeriods[drugName] = periods;
-            }
-
-            // ICI와 toxic에 해당하는 약물만 포함 (safe 제외)
-            const relevantDrugs = allDrugs.filter(d => !safeDrugSet.has(d));
-            const relevantDrugTimeline = {};
-            for (const [drug, timeline] of Object.entries(drugTimeline)) {
-                if (!safeDrugSet.has(drug)) {
-                    relevantDrugTimeline[drug] = timeline;
-                }
-            }
-
-            // Extract individual ICI dose days to split iciExposurePeriods
-            const iciDoseDays = {};
-            records.forEach(r => {
-                if (r.ICI_lasting && r.drug_name && r.day_num != null) {
-                    const name = r.drug_name;
-                    if (!iciDoseDays[name]) iciDoseDays[name] = new Set();
-                    iciDoseDays[name].add(Number(r.day_num));
-                }
-            });
-            Object.keys(iciDoseDays).forEach(drug => {
-                iciDoseDays[drug] = [...iciDoseDays[drug]].sort((a, b) => a - b);
-            });
-
-            // Split iciExposurePeriods by individual dose days
-            // Build case-insensitive lookup for iciDoseDays
-            const iciDoseDaysLower = {};
-            Object.keys(iciDoseDays).forEach(key => {
-                iciDoseDaysLower[key.toLowerCase()] = iciDoseDays[key];
-            });
-            const splitIciExposurePeriods = {};
-            for (const [drug, periods] of Object.entries(iciExposurePeriods)) {
-                const doses = iciDoseDaysLower[drug.toLowerCase()];
-                if (!doses || doses.length <= 1) {
-                    splitIciExposurePeriods[drug] = periods;
-                    continue;
-                }
-                const newPeriods = [];
-                for (const period of periods) {
-                    const dosesInPeriod = doses.filter(d => d >= period.start && d <= period.end);
-                    if (dosesInPeriod.length <= 1) {
-                        newPeriods.push(period);
-                        continue;
-                    }
-                    for (let i = 0; i < dosesInPeriod.length; i++) {
-                        const subStart = dosesInPeriod[i];
-                        const subEnd = (i + 1 < dosesInPeriod.length) ? dosesInPeriod[i + 1] - 1 : period.end;
-                        newPeriods.push({ start: subStart, end: subEnd });
-                    }
-                }
-                splitIciExposurePeriods[drug] = newPeriods;
-            }
-
-            const aiPatientData = {
-                drugs: relevantDrugs,
-                iciDrugs: iciDrugs,
-                toxicDrugs: toxicDrugs,
-                grades: grades,
-                totalDays: totalDays,
-                drugTimeline: relevantDrugTimeline,
-                iciExposurePeriods: splitIciExposurePeriods,
-                toxicExposurePeriods: toxicExposurePeriods,
-                gradeChanges: gradeChanges,
-                allGradeData: allGradeData
-            };
+            // Get pre-computed data from DrugChart via shared store (계산은 patientFacts.js)
+            const aiPatientData = buildAiPatientData(records, $chartComputedData, $drugClassification, 'naranjo');
 
             console.log('Prepared AI patient data:', aiPatientData);
-            console.log('=== Using pre-computed data from DrugChart ===');
-            console.log('ICI Exposure Periods (with effect duration):', iciExposurePeriods);
-            console.log('Grade Changes:', gradeChanges);
-            console.log('Total Days:', totalDays);
-            console.log('Toxic drugs:', toxicDrugs);
-            console.log('==============================================');
 
             // Request reasoning from worker
             await naranjoWorkerManager.requestReasoning(selectedPatient, aiPatientData);
@@ -462,74 +309,6 @@
             console.error('Failed to request AI reasoning:', error);
             alert('Failed to get AI reasoning. Please try again.');
         }
-    }
-
-    /**
-     * Fallback: Extract grade changes from records if not available from chart
-     */
-    function extractGradeChanges(records) {
-        const gradeTimeline = [];
-        records.forEach(r => {
-            const grade = r.grade;
-            if (grade !== null && grade !== undefined && grade !== "-1") {
-                gradeTimeline.push({ day: r.day_num || 0, grade: grade });
-            }
-        });
-
-        gradeTimeline.sort((a, b) => a.day - b.day);
-
-        const gradeChanges = [];
-        let lastGrade = null;
-        gradeTimeline.forEach(g => {
-            if (g.grade !== lastGrade) {
-                gradeChanges.push(g);
-                lastGrade = g.grade;
-            }
-        });
-
-        return gradeChanges;
-    }
-
-    /**
-     * Fallback: Compute ICI exposure periods if not available from chart
-     */
-    function computeICIExposurePeriods(records) {
-        const iciExposureDays = {};
-
-        records.forEach(r => {
-            const dayNum = r.day_num || 0;
-            const drugName = r.drug_name;
-            const isICI = !!r.ICI_lasting;
-
-            if (isICI && drugName) {
-                if (!iciExposureDays[drugName]) {
-                    iciExposureDays[drugName] = [];
-                }
-                if (!iciExposureDays[drugName].includes(dayNum)) {
-                    iciExposureDays[drugName].push(dayNum);
-                }
-            }
-        });
-
-        const iciExposurePeriods = {};
-        Object.entries(iciExposureDays).forEach(([drugName, days]) => {
-            days.sort((a, b) => a - b);
-            const periods = [];
-            let periodStart = days[0];
-            let periodEnd = days[0];
-
-            for (let i = 1; i < days.length; i++) {
-                if (days[i] - periodEnd > 5) {
-                    periods.push({ start: periodStart, end: periodEnd });
-                    periodStart = days[i];
-                }
-                periodEnd = days[i];
-            }
-            periods.push({ start: periodStart, end: periodEnd });
-            iciExposurePeriods[drugName] = periods;
-        });
-
-        return iciExposurePeriods;
     }
 
     /**

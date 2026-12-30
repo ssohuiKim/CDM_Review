@@ -4,6 +4,7 @@
     import { whoUmcWorkerManager, whoUmcWorkerStatus, whoUmcReasoningStatus, whoUmcReasoningResults } from "./ollama/WhoUmcWorkerManager.js";
     import QuestionReasoningModal from "./QuestionReasoningModal.svelte";
     import { drugClassification, chartComputedData } from "./duckdb.js";
+    import { buildAiPatientData } from "./patientFacts.js";
 
     export let selectedPatient;
     export let patientData;
@@ -222,110 +223,8 @@
                 return;
             }
 
-            const chartData = $chartComputedData;
-            const classification = $drugClassification;
-
-            const iciDrugs = chartData.iciDrugs && chartData.iciDrugs.length > 0
-                ? chartData.iciDrugs
-                : [...new Set(records.filter(r => r.ICI_lasting).map(r => r.drug_name).filter(Boolean))];
-
-            const gradeChanges = chartData.gradeChanges && chartData.gradeChanges.length > 0
-                ? chartData.gradeChanges
-                : [];
-
-            const allGradeData = chartData.allGradeData || [];
-
-            const iciExposurePeriods = chartData.iciExposurePeriods && Object.keys(chartData.iciExposurePeriods).length > 0
-                ? chartData.iciExposurePeriods
-                : {};
-
-            const totalDays = chartData.totalDays || Math.max(...records.map(r => r.day_num || 0));
-
-            const toxicDrugs = classification.toxic || [];
-            const safeDrugSet = new Set(classification.safe || []);
-            const toxicIdToIngredient = classification.toxicIdToIngredient || {};
-
-            // Build individual exposure periods for toxic drugs using drug_concept_id matching
-            const toxicDaysMap = {};
-            records.forEach(r => {
-                if (r.day_num == null) return;
-                const ingredient = toxicIdToIngredient[String(r.drug_concept_id)];
-                if (ingredient) {
-                    if (!toxicDaysMap[ingredient]) toxicDaysMap[ingredient] = [];
-                    toxicDaysMap[ingredient].push(r.day_num);
-                }
-            });
-
-            const toxicExposurePeriods = {};
-            for (const [drugName, days] of Object.entries(toxicDaysMap)) {
-                const uniqueDays = [...new Set(days)].sort((a, b) => a - b);
-                const periods = [];
-                let periodStart = uniqueDays[0];
-                let periodEnd = uniqueDays[0];
-                for (let i = 1; i < uniqueDays.length; i++) {
-                    if (uniqueDays[i] - periodEnd <= 1) {
-                        periodEnd = uniqueDays[i];
-                    } else {
-                        periods.push({ start: periodStart, end: periodEnd });
-                        periodStart = uniqueDays[i];
-                        periodEnd = uniqueDays[i];
-                    }
-                }
-                periods.push({ start: periodStart, end: periodEnd });
-                toxicExposurePeriods[drugName] = periods;
-            }
-
-            // Extract individual ICI dose days to split iciExposurePeriods
-            const iciDoseDays = {};
-            records.forEach(r => {
-                if (r.ICI_lasting && r.drug_name && r.day_num != null) {
-                    const name = r.drug_name;
-                    if (!iciDoseDays[name]) iciDoseDays[name] = new Set();
-                    iciDoseDays[name].add(Number(r.day_num));
-                }
-            });
-            Object.keys(iciDoseDays).forEach(drug => {
-                iciDoseDays[drug] = [...iciDoseDays[drug]].sort((a, b) => a - b);
-            });
-
-            // Split iciExposurePeriods by individual dose days
-            // Build case-insensitive lookup for iciDoseDays
-            const iciDoseDaysLower = {};
-            Object.keys(iciDoseDays).forEach(key => {
-                iciDoseDaysLower[key.toLowerCase()] = iciDoseDays[key];
-            });
-            const splitIciExposurePeriods = {};
-            for (const [drug, periods] of Object.entries(iciExposurePeriods)) {
-                const doses = iciDoseDaysLower[drug.toLowerCase()];
-                if (!doses || doses.length <= 1) {
-                    splitIciExposurePeriods[drug] = periods;
-                    continue;
-                }
-                const newPeriods = [];
-                for (const period of periods) {
-                    const dosesInPeriod = doses.filter(d => d >= period.start && d <= period.end);
-                    if (dosesInPeriod.length <= 1) {
-                        newPeriods.push(period);
-                        continue;
-                    }
-                    for (let i = 0; i < dosesInPeriod.length; i++) {
-                        const subStart = dosesInPeriod[i];
-                        const subEnd = (i + 1 < dosesInPeriod.length) ? dosesInPeriod[i + 1] - 1 : period.end;
-                        newPeriods.push({ start: subStart, end: subEnd });
-                    }
-                }
-                splitIciExposurePeriods[drug] = newPeriods;
-            }
-
-            const aiPatientData = {
-                iciDrugs,
-                toxicDrugs,
-                totalDays,
-                iciExposurePeriods: splitIciExposurePeriods,
-                toxicExposurePeriods,
-                gradeChanges,
-                allGradeData
-            };
+            // 계산은 patientFacts.js (Naranjo와 같은 값을 쓰되 WHO-UMC가 쓰는 필드만 넘긴다)
+            const aiPatientData = buildAiPatientData(records, $chartComputedData, $drugClassification, 'whoUmc');
 
             console.log('WHO-UMC AI patient data:', aiPatientData);
 

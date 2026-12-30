@@ -1,0 +1,34 @@
+{
+  "_note": "Maps ingredient names used in the RUCAM master file (r4_ingredients) to ingredient names in the LiverTox master list. 'applied' is used for lookup; 'pending_review' needs a clinical decision and is not used yet.",
+  "applied": {
+    "ursodeoxycholate": "ursodiol",
+    "vitamin b 12": "cyanocobalamin",
+    "glycopyrronium": "glycopyrrolate",
+    "insulin lispro": "insulin",
+    "insulin degludec": "insulin",
+    "insulin glulisine human": "insulin",
+    "insulin aspart human": "insulin",
+    "regular insulin human": "insulin",
+    "tenofovir disoproxil": "tenofovir",
+    "tenofovir alafenamide": "tenofovir",
+    "arnica extract": "arnica montana",
+    "belladonna alkaloids": "belladonna",
+    "omega-3 acid ethyl esters": "omega 3 ethyl esters",
+    "bismuth oxide": "bismuth",
+    "sacubitril": "sacubitril-valsartan"
+  },
+  "decisions": {
+    "propacetamol": "Not in the LiverTox list, so no alias is defined and it is classified as 'Not in list' (unknown). It is a prodrug of acetaminophen, but it is deliberately not linked.",
+    "diazepam": "LiverTox splits diazepam into oral (D) and intravenous (E) entries. When the route is unknown, the oral entry (D) is used."
+  },
+  "pending_review": {
+    "levoleucovorin": {
+      "target": "leucovorin",
+      "reason": "Active enantiomer of leucovorin. LiverTox only lists leucovorin."
+    },
+    "isosorbide": {
+      "target": "isosorbide dinitrate / isosorbide mononitrate",
+      "reason": "Ambiguous which one is meant (both are currently grade E)."
+    }
+  }
+}

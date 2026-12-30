@@ -6,11 +6,15 @@
   import { writable } from 'svelte/store';
   import { detectFileFormat, createDuckDBQuery } from '$lib/fileFormatDetector';
   import { onMount } from 'svelte';
+  import { readXlsx, rowsToTsv } from '$lib/cohort/xlsx.js';
+  import { isMasterRows, parseMaster } from '$lib/cohort/master.js';
+  import { saveCohort } from '$lib/cohort/store.js';
 
   let files_1;
   let hint_1 = "";
   let state_1 = void 0;
   let formatDetectionResult = null;
+  let xlsxInfo = null; // xlsx를 읽은 결과: { kind: 'master', patients } | { kind: 'table', text }
   let isDragOver = false;
   let fileInputElement;
   const loading = writable(false); // 로딩 상태를 관리하는 변수
@@ -79,9 +83,41 @@
   }
 
   // 파일 포맷 미리보기
+  const isXlsx = (f) => f && f.name.toLowerCase().endsWith('.xlsx');
+
+  // XLSX는 브라우저 안에서만 읽는다 (서버로 보내지 않음). RUCAM 마스터 파일이면 환자 목록용으로,
+  // 그 밖의 xlsx는 첫 시트를 TSV로 바꿔 기존 CSV/TSV 처리 흐름에 넣는다.
+  async function previewXlsx() {
+    xlsxInfo = null;
+    formatDetectionResult = null;
+    try {
+      const sheets = await readXlsx(await files_1[0].arrayBuffer());
+      const master = sheets.find((sh) => isMasterRows(sh.rows));
+      if (master) {
+        const patients = parseMaster(master.rows);
+        xlsxInfo = { kind: 'master', patients };
+        hint_1 = `✅ RUCAM master file detected: ${patients.length} patients. Read in this browser only; nothing is sent to a server.`;
+        state_1 = "Valid";
+      } else {
+        const text = rowsToTsv(sheets[0].rows);
+        xlsxInfo = { kind: 'table', text };
+        const result = detectFileFormat(text, files_1[0].name.replace(/\.xlsx$/i, '.tsv'));
+        formatDetectionResult = result;
+        hint_1 = `✅ XLSX sheet "${sheets[0].name}" will be read as a table (Confidence: ${Math.round(result.confidence * 100)}%)`;
+        state_1 = result.confidence < 0.6 ? "Warning" : "Valid";
+      }
+    } catch (error) {
+      console.error('Failed to read XLSX:', error);
+      hint_1 = `❌ Failed to read the XLSX file: ${error.message}`;
+      state_1 = "Invalid";
+    }
+  }
+
   async function previewFileFormat() {
     if (!files_1 || !files_1[0]) return;
-    
+    if (isXlsx(files_1[0])) { await previewXlsx(); return; }
+    xlsxInfo = null;
+
     try {
       const reader = new FileReader();
       reader.onload = (event) => {
@@ -114,6 +150,25 @@
   async function handleClick() {
     if (files_1 && files_1[0]) {
       loading.set(true); // 로딩 시작
+
+      let sourceFile = files_1[0];
+      if (isXlsx(sourceFile)) {
+        try {
+          if (!xlsxInfo) await previewXlsx();
+          if (xlsxInfo?.kind === 'master') {
+            await saveCohort(xlsxInfo.patients, sourceFile.name); // 이 브라우저의 IndexedDB에만 저장
+            loading.set(false);
+            goto('/result');
+            return;
+          }
+          if (xlsxInfo?.kind !== 'table') throw new Error(hint_1 || 'Could not read the XLSX file.');
+          sourceFile = new File([xlsxInfo.text], sourceFile.name.replace(/\.xlsx$/i, '.tsv'), { type: 'text/tab-separated-values' });
+        } catch (error) {
+          loading.set(false);
+          alert(`An error occurred while processing the XLSX file: ${error.message}`);
+          return;
+        }
+      }
 
       try {
         // Initialize DuckDB (will restore from backup if exists)
@@ -165,21 +220,21 @@
           } catch (error) {
             console.error('데이터 처리 오류:', error);
             loading.set(false);
-            alert(`데이터 처리 중 오류가 발생했습니다: ${error.message}`);
+            alert(`An error occurred while processing the data: ${error.message}`);
           }
         };
 
         reader.onerror = () => {
           loading.set(false);
-          alert('파일을 읽는 중 오류가 발생했습니다.');
+          alert('An error occurred while reading the file.');
         };
 
-        reader.readAsText(files_1[0]);
+        reader.readAsText(sourceFile);
 
       } catch (error) {
         console.error('파일 업로드 오류:', error);
         loading.set(false);
-        alert(`파일 업로드 중 오류가 발생했습니다: ${error.message}`);
+        alert(`An error occurred while loading the file: ${error.message}`);
       }
     }
   }
@@ -208,9 +263,9 @@
         />
         
         <div class="upload-header">
-          <h3 class="upload-title">Choose a file (TXT, CSV, TSV)</h3>
+          <h3 class="upload-title">Choose a file (TXT, CSV, TSV, XLSX)</h3>
           <p class="upload-subtitle">
-            Supported formats: Tab-separated (TSV), Comma-separated (CSV), Whitespace-separated (TXT)
+            Supported formats: Tab-separated (TSV), Comma-separated (CSV), Whitespace-separated (TXT), Excel (XLSX). Files are read and processed only in your browser; nothing is uploaded to a server.
           </p>
           <div class="sample-file-section">
             <button on:click={downloadSampleFile} class="sample-file-button">
@@ -255,7 +310,7 @@
                 </svg>
                 <div class="drop-text">
                   <p class="drop-main">Drag and drop a file here or click to select one</p>
-                  <p class="drop-sub">Only TXT, CSV, TSV files are supported</p>
+                  <p class="drop-sub">TXT, CSV, TSV, XLSX files are supported</p>
                 </div>
               </div>
             {/if}
@@ -268,7 +323,7 @@
             on:click={handleClick} 
             disabled={!files_1 || !files_1[0] || state_1 === "invalid"}
           >
-            Upload
+            Load file
           </button>
         </div>
         

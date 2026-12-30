@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { drugClassification, chartComputedData } from './duckdb.js';
+  import { ICI_LIST, classifyDrugs as classifyDrugsPure, computeChartFacts } from './patientFacts.js';
 
   // 외부에서 전달받는 값
   export let selectedPatient;
@@ -48,9 +49,6 @@
     const day = String(date.getDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
   }
-
-  // ICI 약물 목록 (대소문자 무시)
-  const ICI_LIST = ["Atezolizumab", "Nivolumab", "Pembrolizumab", "Ipilimumab"];
 
   // 캔버스 그리기 상수 (주로 픽셀 단위)
   const marginLeft = 28;
@@ -109,52 +107,14 @@
     return null;
   }
 
-  // hepato_flag 기반으로 독성(toxic) 및 안전(safe) 약물 분류
+  // hepato_flag 기반으로 독성(toxic) 및 안전(safe) 약물 분류 (계산은 patientFacts.js)
   function classifyDrugs(data) {
-    const toxicNameSet = new Set();
-    const safeNameSet = new Set();
-    const toxicIdSet = new Set();
-    const safeIdSet = new Set();
-
-    data.forEach(row => {
-      const drugName = (row.drug_name || '').toLowerCase();
-      const drugId = row.drug_concept_id || 0;
-      if (!drugName) return;
-
-      const isICI = ICI_LIST.some(ici => ici.toLowerCase() === drugName);
-      if (isICI) return;
-
-      if (String(row.hepato_flag) === '1') {
-        toxicNameSet.add(drugName);
-        toxicIdSet.add(drugId);
-      } else {
-        safeNameSet.add(drugName);
-        safeIdSet.add(drugId);
-      }
-    });
-
-    toxic = Array.from(toxicNameSet);
-    toxicIds = Array.from(toxicIdSet);
-    safeDrugs = Array.from(safeNameSet);
-    safeDrugIds = Array.from(safeIdSet).filter(id => id !== "0" && id !== 0);
-
-    // Build toxicIndexMap: drug_concept_id -> index in toxic array
-    toxicIndexMap = new Map();
-    data.forEach(row => {
-      if (String(row.hepato_flag) === '1') {
-        const drugName = (row.drug_name || '').toLowerCase();
-        const idx = toxic.indexOf(drugName);
-        if (idx >= 0) {
-          toxicIndexMap.set(row.drug_concept_id || 0, idx);
-        }
-      }
-    });
-
-    // Build drug_concept_id -> ingredient name mapping
-    const toxicIdToIngredientMap = {};
-    for (const [id, index] of toxicIndexMap) {
-      toxicIdToIngredientMap[String(id)] = toxic[index];
-    }
+    const result = classifyDrugsPure(data);
+    toxic = result.toxic;
+    toxicIds = result.toxicIds;
+    safeDrugs = result.safe;
+    safeDrugIds = result.safeIds;
+    toxicIndexMap = result.toxicIndexMap;
 
     // Update shared store for survey.svelte to use
     drugClassification.set({
@@ -162,7 +122,7 @@
       toxicIds: toxicIds,
       safe: safeDrugs,
       safeIds: safeDrugIds,
-      toxicIdToIngredient: toxicIdToIngredientMap
+      toxicIdToIngredient: result.toxicIdToIngredient
     });
     console.log('=== DrugChart: Updated drugClassification store ===');
     console.log('Toxic drugs:', toxic);
@@ -332,10 +292,6 @@
     };
 
     const colorICI = () => {
-      // Track ICI exposure periods for sharing with survey
-      const iciExposureData = {};  // { drugName: [{ startDay, endDay, startDate, endDate }] }
-      const iciDrugsList = [];
-
       ICI_lasting.forEach((duration, i) => {
         const exposureDate = newDrugExposureDates[i];
         const ICI_drug = drugNames[i];
@@ -353,93 +309,17 @@
             const shortHeight = boxHeight / 2;
             const shortY = y + (boxHeight - shortHeight) / 2;
             ctx.fillRect(x + boxWidth, shortY, (drugDuration - 1) * cellWidth, shortHeight);
-
-            // Track ICI exposure period data
-            const drugNameNormalized = ICI_LIST[index];
-            if (!iciDrugsList.includes(drugNameNormalized)) {
-              iciDrugsList.push(drugNameNormalized);
-            }
-
-            if (!iciExposureData[drugNameNormalized]) {
-              iciExposureData[drugNameNormalized] = [];
-            }
-
-            const startDay = dayIndex + 1;  // Convert back to 1-based day
-            const endDay = startDay + drugDuration - 1;
-
-            // Check if this overlaps or extends an existing period, or is a new period (rechallenge)
-            const existingPeriods = iciExposureData[drugNameNormalized];
-            let merged = false;
-
-            for (let p = 0; p < existingPeriods.length; p++) {
-              const period = existingPeriods[p];
-              // If within 5 days of existing period, merge them
-              if (startDay <= period.end + 5 && endDay >= period.start - 5) {
-                period.start = Math.min(period.start, startDay);
-                period.end = Math.max(period.end, endDay);
-                period.startDate = startDay < period.start ? exposureDate : period.startDate;
-                period.endDate = endDay > period.end ? durationDate.toISOString().split('T')[0] : period.endDate;
-                merged = true;
-                break;
-              }
-            }
-
-            if (!merged) {
-              existingPeriods.push({
-                start: startDay,
-                end: endDay,
-                startDate: exposureDate,
-                endDate: durationDate.toISOString().split('T')[0]
-              });
-            }
           }
         }
       });
 
-      // Sort periods by start day for each drug
-      Object.keys(iciExposureData).forEach(drug => {
-        iciExposureData[drug].sort((a, b) => a.start - b.start);
-      });
-
-      // Compute grade changes
-      const gradeMap = new Map();
-      grades.forEach((gradeVal, i) => {
-        const dayIndex = days[i];
-        if (gradeVal !== "-1" && gradeVal !== null && gradeVal !== undefined) {
-          gradeMap.set(dayIndex, gradeVal);
-        }
-      });
-
-      // All grade data points (not deduplicated) - needed for Q3 window checks
-      const allGradeData = Array.from(gradeMap.entries())
-        .sort((a, b) => a[0] - b[0])
-        .map(([day, grade]) => ({ day, grade }));
-
-      // Convert to sorted array and deduplicate consecutive same grades
-      const gradeChanges = [];
-      let lastGrade = null;
-      allGradeData.forEach(({ day, grade }) => {
-          if (grade !== lastGrade) {
-            gradeChanges.push({ day, grade });
-            lastGrade = grade;
-          }
-        });
-
-      // Update shared store with computed data
-      chartComputedData.set({
-        totalDays: totalDays,
-        firstDate: firstDate ? firstDate.toISOString().split('T')[0] : null,
-        lastDate: lastDate ? lastDate.toISOString().split('T')[0] : null,
-        iciExposurePeriods: iciExposureData,
-        gradeChanges: gradeChanges,
-        allGradeData: allGradeData,
-        iciDrugs: iciDrugsList,
-        diagnosisGroup: diagnosisGroup
-      });
+      // AI 프롬프트용 계산값(ICI 노출 기간, 등급 변화 등)은 patientFacts.js에서 만들어 survey 컴포넌트와 공유한다
+      const facts = computeChartFacts(patientData[selectedPatient]);
+      chartComputedData.set(facts);
 
       console.log('=== DrugChart: Updated chartComputedData store ===');
-      console.log('ICI Exposure Periods:', iciExposureData);
-      console.log('Grade Changes:', gradeChanges);
+      console.log('ICI Exposure Periods:', facts.iciExposurePeriods);
+      console.log('Grade Changes:', facts.gradeChanges);
     };
 
     // 이름 기준 고유 집계로 비율 그리기
