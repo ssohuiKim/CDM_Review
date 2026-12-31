@@ -1,5 +1,5 @@
 // 환자 한 명의 경과 그림에 필요한 값을 계산한다. 화면(Svelte)은 이 결과를 그리기만 한다.
-import { baselineFrom, gradeByDay } from './ctcae.js';
+import { baselineFrom, gradeByDay, parseGradeColumn } from './ctcae.js';
 import { classifyDrug } from './livertox.js';
 
 export const ICI_NAMES = ['atezolizumab', 'nivolumab', 'pembrolizumab', 'ipilimumab', 'durvalumab'];
@@ -79,6 +79,31 @@ export function shortDrugLabel(name) {
 }
 
 /**
+ * 발생일부터 추적 종료일까지의 검사일별 등급.
+ * 마스터 파일에 등급 열(ctcae_v6_max ...)이 있으면 그 값을 쓰고, 없는 예전 파일은 여기서 계산한다.
+ * byTest(검사별 등급)는 계산값이 대표 등급과 같을 때만 붙인다 (파일 값과 다른 내용을 보여주지 않기 위해).
+ */
+function onsetGrades(fields, computed, inWindow) {
+  const key = Object.keys(fields).find((k) => k.startsWith('ctcae_v6_max'));
+  if (!key) return computed.filter((g) => inWindow(g.day)).map((g) => ({ ...g, atLeast: false }));
+  const byDay = new Map(computed.map((g) => [g.day, g]));
+  return parseGradeColumn(fields[key]).map((g) => {
+    const c = byDay.get(g.day);
+    return { ...g, byTest: c && c.grade === g.grade && !g.atLeast ? c.byTest : null };
+  });
+}
+
+/** RUCAM 기준(ALT ≥5×ULN 또는 ALP ≥2×ULN). 점은 ALT나 ALP를 검사한 날에만 둔다. */
+function rucamDays(fields, series, inWindow) {
+  const alt = new Map(series.alt), alp = new Map(series.alp);
+  const listed = 'rucam_criteria_met_days' in fields
+    ? new Set(String(fields.rucam_criteria_met_days ?? '').split('/').filter((s) => s.trim()).map(Number))
+    : null;
+  const tested = [...new Set([...alt.keys(), ...alp.keys(), ...(listed ?? [])])].filter(inWindow).sort((a, b) => a - b);
+  return tested.map((day) => ({ day, met: listed ? listed.has(day) : (alt.get(day) ?? 0) >= 5 || (alp.get(day) ?? 0) >= 2 }));
+}
+
+/**
  * 화면에 그릴 모든 값을 만든다.
  * @param patient  patients.json의 환자 한 명
  * @param lookup   livertox.createLookup()의 결과
@@ -114,18 +139,25 @@ export function buildTimeline(patient, lookup, thresholdKey = 'main', codeIngred
   const lastData = endDay ?? Math.max(0, ...allDays);
   const ratios = dailyRatios(allForRatio, firstData, lastData);
 
-  const grades = gradeByDay(s, baselineFrom(f));
+  const inWindow = (d) => onsetDay != null && d >= onsetDay && (endDay == null || d <= endDay);
+  const grades = onsetGrades(f, gradeByDay(s, baselineFrom(f)), inWindow);
+  const rucam = rucamDays(f, s, inWindow);
+  // 추적 기간의 최고 등급과 처음 도달한 날
+  const peak = grades.reduce((best, g) => (g.grade != null && (!best || g.grade > best.grade) ? { day: g.day, grade: g.grade } : best), null);
+  const atOnset = grades.find((g) => g.day === onsetDay);
+  const onsetGrade = atOnset ? atOnset.grade : f.ctcae_onset;
 
   return {
     id: patient.study_id,
     header: {
       age: f.age, sex: f.sex,
       targetIci: f.r1_ici_at_onset, cycleDays: f.r1_cycle_days,
-      onsetDay, ctcaeOnset: f.ctcae_onset,
+      onsetDay, ctcaeOnset: onsetGrade, peak,
       endDay, endReason: f.followup_end_reason, deathDay
     },
     onsetDay, deathDay, endDay,
     grades,
+    rucam,
     ici: s.ici,
     labs: { alt: s.alt, ast: s.ast, alp: s.alp, tbil: s.tbil },
     comed,

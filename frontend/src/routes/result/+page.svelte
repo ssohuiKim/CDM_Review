@@ -33,6 +33,44 @@
 	let openTabs = []; // 화면에 열어 둔 환자 탭 (RUCAM 마스터 자료에서만 쓴다)
 	let patientData = {};
 	let viewRefs = {}; // 탭마다의 PatientView
+
+	// 오른쪽 평가 패널의 폭: 왼쪽 경계를 끌어서 바꾼다. 화면 설정이라 localStorage에 남긴다 (환자 정보 아님)
+	const PANEL_DEFAULT = 360, PANEL_MIN = 300;
+	const PANEL_KEY = 'dili_assist_panel_width';
+	let panelWidth = PANEL_DEFAULT;
+	let drag = null; // { startX, startWidth, max }
+
+	// 왼쪽 목록과 가운데 그림이 쓸 최소 폭은 남긴다
+	const panelMax = (handle) => Math.max(PANEL_MIN, handle.parentElement.clientWidth - 632); // 632 = CSS의 600 + 카드 좌우 안쪽 여백 32
+	const clampWidth = (w, max) => Math.round(Math.min(max, Math.max(PANEL_MIN, w)));
+	function savePanelWidth() {
+		try { localStorage.setItem(PANEL_KEY, String(panelWidth)); } catch { /* 저장 못 해도 동작에는 지장 없다 */ }
+	}
+	function startResize(e) {
+		if (e.button !== 0) return;
+		e.preventDefault();
+		e.currentTarget.setPointerCapture(e.pointerId);
+		// 화면이 좁아 CSS가 폭을 줄였을 수 있으므로 저장값이 아니라 지금 보이는 폭에서 시작한다
+		drag = { startX: e.clientX, startWidth: e.currentTarget.nextElementSibling.offsetWidth, max: panelMax(e.currentTarget) };
+	}
+	function moveResize(e) {
+		if (drag) panelWidth = clampWidth(drag.startWidth + drag.startX - e.clientX, drag.max);
+	}
+	function endResize() {
+		if (!drag) return;
+		drag = null;
+		savePanelWidth();
+	}
+	function resetPanelWidth() {
+		panelWidth = PANEL_DEFAULT;
+		savePanelWidth();
+	}
+	function keyResize(e) {
+		if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+		e.preventDefault();
+		panelWidth = clampWidth(panelWidth + (e.key === 'ArrowLeft' ? 20 : -20), panelMax(e.currentTarget));
+		savePanelWidth();
+	}
 	let livertox = null; // livertox_grades.json (환자와 무관한 공개 자료)
 
 	$: useCohort = $cohort.status === 'ready';
@@ -46,6 +84,9 @@
 
 	// selectedPatient 복원 및 데이터 동기화
 	onMount(async () => {
+		const savedWidth = Number(localStorage.getItem(PANEL_KEY));
+		if (savedWidth >= PANEL_MIN) panelWidth = savedWidth;
+
 		// Check if this is initial load after file upload
 		const isInitialLoad = sessionStorage.getItem('cdm_review_initial_load') === 'true';
 
@@ -586,13 +627,16 @@
 	.rucam-placeholder p { color: #4a5663; }
 	.rucam-placeholder .note { font-size: 0.85rem; color: #6b7280; border-top: 1px solid #e5e7eb; padding-top: 10px; margin-top: 16px; }
 	.no-data { padding: 12px 4px; color: #4a5663; }
+	.resize-handle { width: 15px; flex-shrink: 0; align-self: stretch; display: flex; justify-content: center; align-items: center; cursor: col-resize; touch-action: none; user-select: none; }
+	.resize-handle::after { content: ''; width: 4px; height: 48px; border-radius: 2px; background: #c5ccd3; }
+	.resize-handle:hover::after, .resize-handle:focus-visible::after, .resize-handle.dragging::after { height: 100%; background: #3b82f6; }
 	.assessment-panel {
-		width: 360px;
+		max-width: calc(100% - 600px);
+		min-width: 300px;
 		background-color: white;
 		border: 1px solid #dcdcdc;
 		border-radius: 8px;
 		padding: 16px;
-		margin-left: 15px;
 		height: 100%;
 		box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
 		overflow-y: auto;
@@ -835,7 +879,13 @@
 				</div>
 
 				<!-- 오른쪽 평가(RUCAM) 영역 -->
-				<div class="assessment-panel">
+				<!-- svelte-ignore a11y-no-noninteractive-tabindex a11y-no-noninteractive-element-interactions -->
+				<div class="resize-handle" class:dragging={drag} role="separator" aria-orientation="vertical" aria-label="Resize the assessment panel"
+					aria-valuenow={panelWidth} aria-valuemin={PANEL_MIN} tabindex="0" title="Drag to resize · double-click to reset"
+					on:pointerdown={startResize} on:pointermove={moveResize} on:pointerup={endResize} on:pointercancel={endResize}
+					on:dblclick={resetPanelWidth} on:keydown={keyResize}></div>
+
+				<div class="assessment-panel" style="width: {panelWidth}px;">
 					{#if useCohort}
 						{#if selectedPatient !== null && cohortById.has(selectedPatient) && livertox}
 							<RucamPanel patient={cohortById.get(selectedPatient)} {livertox} {codeIngredients} />

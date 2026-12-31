@@ -6,7 +6,7 @@ import { readXlsx } from '../cohort/xlsx.js';
 import { parseMaster, isMasterRows } from '../cohort/master.js';
 import { categoryOf, injuryFromR, versionForInjury, optionsFor, itemsFor, suggestAlternativeCauses, CAUSES, VERSION_IDS } from './criteria.js';
 import { prefill } from './prefill.js';
-import { scoreOf, item3Score, totalScore, confirmBlocker, optionScore } from './scoring.js';
+import { scoreOf, item3Score, totalScore, confirmBlocker, optionScore, cardScore, migrateItem3 } from './scoring.js';
 import { isLoopback, buildItem4Request, parseItem4, buildItem5Request, parseItem5, buildItem7Request, parseItem7 } from './llm.js';
 import { parseTests, nearestToOnset, relativeToOnset, evidenceTables, causeEvidence, show } from './evidence.js';
 
@@ -372,4 +372,33 @@ test('2번 자동 채움: 수치가 떨어진 기간에 스테로이드를 썼�
   // 확정할 때: +2로 바꾸려면 이유가 필요하다
   const prefilled = { '2': withSteroid };
   assert.match(confirmBlocker('hepatocellular', '2', { '2': { optionId: '2_h2' } }, prefilled), /Write the reason/);
+});
+
+test('3번: 판단 불가는 요인마다. 그 요인만 0점이고 나머지는 합산한다', () => {
+  const V = 'cholestatic';
+  const items = {
+    '3_alcohol': { optionId: null, cannotJudge: true, reason: 'drinks per day unknown' },
+    '3_age': { optionId: '3_age_1' }, '3_pregnancy': { optionId: '3_preg_0' }, '3': {}
+  };
+  assert.equal(cardScore(V, '3', items), 1);
+  assert.equal(confirmBlocker(V, '3', items, {}), null);
+  // 판단 불가로 표시한 요인에는 이유가 필요하다
+  assert.match(confirmBlocker(V, '3', { ...items, '3_alcohol': { cannotJudge: true } }, {}), /reason.*Alcohol use/);
+  // 표시하지 않은 빈 요인이 있으면 확정할 수 없다
+  assert.match(confirmBlocker(V, '3', { ...items, '3_alcohol': { optionId: null } }, {}), /Answer all risk factors/);
+  // 미리 채운 값을 바꾼 요인은 이유가 필요하고, 판단 불가 요인은 바꾼 것으로 보지 않는다
+  assert.match(confirmBlocker(V, '3', items, { '3_age': { optionId: '3_age_0' } }), /changed/);
+  assert.equal(confirmBlocker(V, '3', items, { '3_alcohol': { optionId: '3_alc_0' } }), null);
+});
+
+test('3번: 예전에 문항 전체를 판단 불가로 저장한 평가는 요인마다 표시한 것으로 옮긴다', () => {
+  const old = {
+    '3_alcohol': { optionId: null }, '3_age': { optionId: '3_age_1' }, '3_pregnancy': { optionId: '3_preg_0' },
+    '3': { confirmed: true, cannotJudge: true, reason: 'no chart' }
+  };
+  const items = migrateItem3('cholestatic', old);
+  assert.equal(cardScore('cholestatic', '3', items), 0);
+  for (const p of ['3_alcohol', '3_age', '3_pregnancy']) assert.deepEqual([items[p].cannotJudge, items[p].reason], [true, 'no chart']);
+  assert.deepEqual(items['3'], { confirmed: true, cannotJudge: false, reason: '' });
+  assert.equal(migrateItem3('cholestatic', items), items, '이미 옮긴 것은 그대로');
 });

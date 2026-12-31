@@ -56,3 +56,22 @@ export function gradeByDay(series, base = {}) {
 export function baselineFrom(fields) {
   return { alt: fields.base_alt_xuln, ast: fields.base_ast_xuln, alp: fields.base_alp_xuln, tbil: fields.base_tbil_xuln };
 }
+
+/**
+ * 마스터 파일의 등급 열 'day=grade/day=grade/...'을 읽는다.
+ * 값: '0'~'4' | '등급없음(...)' → 0 | '최소 Grade 3 (...)' → 3 이상 | '판정불가(...)' → grade null
+ * @returns {{day: number, grade: number|null, atLeast: boolean}[]} 날짜순
+ */
+export function parseGradeColumn(text) {
+  const out = [];
+  // 설명 글 안에 '/'가 있어도 깨지지 않게 '날짜=' 앞에서만 나눈다
+  for (const part of String(text ?? '').split(/\/(?=\s*-?\d+\s*=)/)) {
+    const m = part.match(/^\s*(-?\d+)\s*=\s*(.*?)\s*$/);
+    if (!m) continue;
+    const v = m[2];
+    const min = v.match(/^최소\s*Grade\s*([1-4])/);
+    const grade = /^[0-4]$/.test(v) ? Number(v) : min ? Number(min[1]) : v.startsWith('등급없음') ? 0 : null;
+    out.push({ day: Number(m[1]), grade, atLeast: !!min });
+  }
+  return out.sort((a, b) => a.day - b.day);
+}

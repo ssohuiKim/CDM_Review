@@ -7,7 +7,7 @@
   import VLines from './VLines.svelte';
   import { givenOn } from './timeline.js';
   import { createPopperActions } from 'svelte-popperjs';
-  import { createEventDispatcher } from 'svelte';
+  import { createEventDispatcher, tick } from 'svelte';
 
   export let tl;                 // buildTimeline() 결과
   export let xMin;
@@ -18,16 +18,28 @@
   // 그래프 4개의 접힘 상태. 처음에는 모두 접혀 있고, 환자를 바꿔도 유지된다.
   let open = { alt: false, alp: false, pan: false, ratio: false };
   const toggle = (key) => { hide(); open = { ...open, [key]: !open[key] }; };
+  /** 그래프를 모두 펼친 상태에서 fn을 실행하고 원래 상태로 되돌린다 (PNG 저장용) */
+  export async function withAllOpen(fn) {
+    const before = open;
+    hide();
+    open = { alt: true, alp: true, pan: true, ratio: true };
+    await tick();
+    try {
+      return await fn();
+    } finally {
+      open = before;
+    }
+  }
   const onHeadKey = (e, key) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(key); } };
 
   const C = {
-    grade: ['#5b6470', '#f4b6a6', '#ec7f6b', '#d23c2d', '#8b1a1a'],
+    grade: ['#8a929b', '#f4b6a6', '#ec7f6b', '#d23c2d', '#8b1a1a'],
     ici: '#e0a800', iciStroke: '#9a7400',
     hepatotoxic: '#1f5fa8', unknown: '#a7b0bb', not: '#4a9a5b', fluid: '#dcc9a0',
     text: '#1f2933', muted: '#6b7480', grid: '#e3e7ec', uln: '#9aa3ad'
   };
   const CAT_LABEL = { hepatotoxic: 'Hepatotoxic', unknown: 'Unknown', not: 'Not hepatotoxic', fluid: 'Not queried' };
-  const GRADE_NAMES = ['Grade 0', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4'];
+  const GRADE_NAMES = ['No grade', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4'];
 
   const W = 1300, L = 265, R = 46; // 오른쪽 여백: 끝 세로선 위에 가운데 맞춤한 라벨의 오른쪽 절반이 들어갈 자리
   const x0 = L, x1 = W - R;
@@ -115,15 +127,17 @@
   // ---- 세로 배치 ----
   $: iciRows = tl.ici.length;
   $: nComed = comed.length + (fluids.length ? 1 : 0);
-  $: yGrade = 48; // 위쪽 라벨 두 줄과 여백이 들어갈 자리
-  $: yIci = yGrade + 34 + 20;
+  $: yGrade = 66; // 위쪽 라벨 두 줄과 등급 숫자가 들어갈 자리
+  $: yRucam = yGrade + 34 + 20; // RUCAM 기준 충족 점
+  $: yIci = yRucam + 22;
   $: yIciEnd = yIci + iciRows * 34;
   const HEAD = 28;     // 접기 제목 줄의 높이
   const SUB = 30;      // 참고 그래프의 범례·설명 줄
   const AXIS = 36;     // 그래프 아래 날짜 눈금 자리
   const hLab = 190, hPan = 92, hRatio = 100;
   const secH = (isOpen, body) => (isOpen ? HEAD + body + AXIS : HEAD + 6);
-  $: yHead1 = yIciEnd + 24;
+  $: yKey = yIciEnd + 22; // 등급 색·RUCAM 점 범례 (두 줄)
+  $: yHead1 = yKey + 22 + 20;
   $: yHead2 = yHead1 + secH(open.alt, 12 + hLab);
   $: yHead3 = yHead2 + secH(open.alp, 12 + hLab);
   $: yHead4 = yHead3 + secH(open.pan, SUB + hPan);
@@ -142,11 +156,11 @@
 
   // ---- 검사 패널 ----
   const inRange = (d) => d >= xMin && d <= xMax; // 주의: 반응형 문장이나 템플릿에서 이 함수만 부르면 확대해도 다시 계산되지 않는다. xMin, xMax를 직접 쓸 것.
-  function panelAxis(a, b, lo, hi) {
+  function panelAxis(a, b, lo, hi, top = 2) {
     const vals = [...a, ...b].filter((p) => p[0] >= lo && p[0] <= hi).map((p) => p[1]);
-    return logAxis(vals.length ? vals : [1], [0.5, 2]);
+    return logAxis(vals.length ? vals : [1], [0.5, top]);
   }
-  $: ax1 = panelAxis(tl.labs.alt, tl.labs.ast, xMin, xMax);
+  $: ax1 = panelAxis(tl.labs.alt, tl.labs.ast, xMin, xMax, 5);
   $: ax2 = panelAxis(tl.labs.alp, tl.labs.tbil, xMin, xMax);
   $: y1s = logScale(ax1.domain, [yLab1 + hLab, yLab1]);
   $: y2s = logScale(ax2.domain, [yLab2 + hLab, yLab2]);
@@ -239,14 +253,42 @@
   $: gradeMap = new Map(tl.grades.map((g) => [g.day, g]));
   const NAME = { alt: 'ALT', ast: 'AST', alp: 'ALP', tbil: 'Total bilirubin' };
   function labTip(test, p) {
-    const g = gradeMap.get(p[0])?.byTest[test];
+    const g = gradeMap.get(p[0])?.byTest?.[test];
     return { title: `${NAME[test]} · day ${p[0]}`, lines: [{ text: `${p[1]} × upper limit of normal` }, ...(g != null ? [{ text: `CTCAE grade ${g}` }] : [])] };
   }
   const refTip = (name, p) => ({ title: `${name} · day ${p[0]}`, lines: [{ text: `${p[1]} × upper limit of normal` }] });
+  const gradeText = (g) => (g.grade == null ? 'Cannot be determined' : g.atLeast ? `At least grade ${g.grade}` : GRADE_NAMES[g.grade]);
   const gradeTip = (g) => ({
-    title: `Day ${g.day} · ${GRADE_NAMES[g.grade]}`,
-    lines: ['alt', 'ast', 'alp', 'tbil'].map((t) => ({ text: `${NAME[t]}: ${g.byTest[t] != null ? 'grade ' + g.byTest[t] : 'not measured'}` }))
+    title: `Day ${g.day} · ${gradeText(g)}`,
+    lines: g.byTest
+      ? ['alt', 'ast', 'alp', 'tbil'].map((t) => ({ text: `${NAME[t]}: ${g.byTest[t] != null ? 'grade ' + g.byTest[t] : 'not measured'}` }))
+      : [{ muted: true, text: g.grade == null ? 'Baseline value is missing (CTCAE v6.0)' : g.atLeast ? 'Abnormal baseline: CTCAE v6.0 does not define the upper limit here' : 'Grade as recorded in the master file' }]
   });
+  const rucamTip = (r) => ({
+    title: `Day ${r.day} · RUCAM criteria ${r.met ? 'met' : 'not met'}`,
+    lines: [{ text: 'ALT ≥ 5 × ULN or ALP ≥ 2 × ULN' }, ...['alt', 'alp'].map((t) => {
+      const v = tl.labs[t].find((p) => p[0] === r.day)?.[1];
+      return { text: `${NAME[t]}: ${v != null ? v + ' × ULN' : 'not measured'}` };
+    })]
+  });
+
+  // 등급 숫자는 등급이 바뀐 날에만 붙인다. 앞 숫자와 겹치면 생략.
+  function changeLabels(grades, scale, lo, hi) {
+    const out = [];
+    let prev, lastX = -Infinity;
+    for (const g of grades) {
+      const key = `${g.atLeast ? '≥' : ''}${g.grade}`;
+      if (key === prev || g.grade == null || g.day < lo || g.day > hi) continue;
+      const px = scale(g.day);
+      if (px - lastX < 16) continue;
+      lastX = px;
+      prev = key; // 자리가 없어 생략한 값은 기억하지 않는다 (같은 숫자가 연달아 보이지 않게)
+      out.push({ day: g.day, text: key });
+    }
+    return out;
+  }
+  $: gradeLabels = changeLabels(tl.grades, x, xMin, xMax);
+  $: barWidth = Math.max(6, dayW);
   const iciTip = (t, d, i) => ({ title: t.name, lines: [{ text: `Day ${d} (dose #${i + 1})` }] });
   const ratioTip = (r) => ({
     title: `Day ${r.day}`,
@@ -268,6 +310,10 @@
     { key: 'not', text: 'Not hepatotoxic', n: countOf(comed, 'not') },
     { key: 'fluid', text: 'Fluids/nutrition (not queried)', n: fluids.length }
   ];
+
+  // 범례 항목의 가로 위치. 첫 항목은 기준 글자(A, B / A, B, C)에 따라 길이가 다르다.
+  $: legendFirst = thresholdLabel.length > 4 ? 272 : 250;
+  $: legendX = [0, legendFirst, legendFirst + 226, legendFirst + 404];
 
   // ---- 췌장염·담관염 (참고) ----
   $: lipase = tl.pancreas.lipase;
@@ -329,12 +375,28 @@
   {/if}
 
   <!-- 1. 간독성 등급 -->
-  <text x={x0 - 12} y={yGrade + 15} text-anchor="end" font-size="15" font-weight="700">Hepatotoxicity grade</text>
-  <text x={x0 - 12} y={yGrade + 33} text-anchor="end" font-size="13" fill={C.muted}>(CTCAE v6.0)</text>
+      <!-- svelte-ignore a11y-no-static-element-interactions -->
+  <text x={x0 - 12} y={yGrade + 22} text-anchor="end" font-size="15" font-weight="700">Hepatotoxicity grade</text>
   <g clip-path="url(#{clipId})">
     {#each tl.grades as g}
-      <rect x={x(g.day) - Math.max(3, dayW) / 2} y={yGrade} width={Math.max(3, dayW)} height="34" fill={C.grade[g.grade]}
-            on:mousemove={(e) => show(e, gradeTip(g))} on:mouseleave={hide} />
+      {#if g.grade == null}
+        <rect x={x(g.day) - barWidth / 2} y={yGrade} width={barWidth} height="34" fill="#fff" stroke="#8a929b" stroke-width="1" stroke-dasharray="3 2"
+              on:mousemove={(e) => show(e, gradeTip(g))} on:mouseleave={hide} />
+      {:else}
+        <rect x={x(g.day) - barWidth / 2} y={yGrade} width={barWidth} height="34" fill={C.grade[g.grade]}
+              on:mousemove={(e) => show(e, gradeTip(g))} on:mouseleave={hide} />
+      {/if}
+    {/each}
+  </g>
+  {#each gradeLabels as l}
+    <text x={x(l.day)} y={yGrade - 6} text-anchor="middle" font-size="13">{l.text}</text>
+  {/each}
+
+  <text x={x0 - 12} y={yRucam + 5} text-anchor="end" font-size="15" font-weight="700">RUCAM criteria met</text>
+  <g clip-path="url(#{clipId})">
+    {#each tl.rucam as r}
+      <circle cx={x(r.day)} cy={yRucam} r="5" fill={r.met ? '#1f5fa8' : '#fff'} stroke="#1f5fa8" stroke-width="1.8"
+              on:mousemove={(e) => show(e, rucamTip(r))} on:mouseleave={hide} />
     {/each}
   </g>
 
@@ -353,6 +415,21 @@
 
   <VLines {x} {xMin} {xMax} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yGrade - 6} y2={yIciEnd} />
 
+  <!-- 등급 색과 RUCAM 점의 범례 -->
+  <g font-size="13" transform="translate({x0},{yKey})">
+    {#each GRADE_NAMES as name, i}
+      <rect x={i * 90} y="-11" width="18" height="13" fill={C.grade[i]} />
+      <text x={i * 90 + 24} y="0">{name}</text>
+    {/each}
+    <rect x="450.5" y="-10.5" width="17" height="12" fill="#fff" stroke="#8a929b" stroke-dasharray="3 2" />
+    <text x="474" y="0">Cannot be determined (no baseline)</text>
+    <circle cx="9" cy="17" r="5" fill="#1f5fa8" stroke="#1f5fa8" stroke-width="1.8" />
+    <text x="24" y="22">RUCAM criteria met</text>
+    <circle cx="189" cy="17" r="5" fill="#fff" stroke="#1f5fa8" stroke-width="1.8" />
+    <text x="204" y="22">Tested, not met</text>
+    <text x="330" y="22" fill={C.muted}>Blank = not tested · Grade numbers appear only where the grade changes</text>
+  </g>
+
   <!-- 3. ALT, AST -->
   <g class="sec-head" role="button" tabindex="0" aria-expanded={open.alt} on:click={() => toggle('alt')} on:keydown={(e) => onHeadKey(e, 'alt')}>
     <rect x="8" y={yHead1} width={x1 - 8} height={HEAD} rx="4" fill="#eef1f5" />
@@ -363,6 +440,8 @@
     <line x1={x0} x2={x1} y1={y1s(t)} y2={y1s(t)} stroke={t === 1 ? C.uln : C.grid} stroke-width={t === 1 ? 2.5 : 1} />
     <text x={x0 - 8} y={y1s(t) + 5} text-anchor="end" font-size="13">{t}</text>
   {/each}
+  <line x1={x0} x2={x1} y1={y1s(5)} y2={y1s(5)} stroke={C.muted} stroke-width="1" stroke-dasharray="3 4" />
+  <text x={x1} y={y1s(5) - 4} text-anchor="end" font-size="12" fill={C.muted}>ALT 5 × ULN (RUCAM)</text>
   <line x1={x0} x2={x1} y1={yLab1 + hLab} y2={yLab1 + hLab} stroke={C.text} />
   <line x1={x0} x2={x0} y1={yLab1} y2={yLab1 + hLab} stroke={C.text} />
   <g clip-path="url(#{clipId})">
@@ -401,6 +480,8 @@
     <line x1={x0} x2={x1} y1={y2s(t)} y2={y2s(t)} stroke={t === 1 ? C.uln : C.grid} stroke-width={t === 1 ? 2.5 : 1} />
     <text x={x0 - 8} y={y2s(t) + 5} text-anchor="end" font-size="13">{t}</text>
   {/each}
+  <line x1={x0} x2={x1} y1={y2s(2)} y2={y2s(2)} stroke={C.muted} stroke-width="1" stroke-dasharray="3 4" />
+  <text x={x1} y={y2s(2) - 4} text-anchor="end" font-size="12" fill={C.muted}>ALP 2 × ULN (RUCAM)</text>
   <line x1={x0} x2={x1} y1={yLab2 + hLab} y2={yLab2 + hLab} stroke={C.text} />
   <line x1={x0} x2={x0} y1={yLab2} y2={yLab2 + hLab} stroke={C.text} />
   <g clip-path="url(#{clipId})">
@@ -500,15 +581,15 @@
   {/if}
 
   <!-- 간독성 약 기준·약 보기 선택: 부모(PatientView)가 slot으로 채운다. foreignObject라서 그림과 같은 비율로 커지고 줄어든다. -->
-  <foreignObject x={x0} y={yDef} width={x1 - x0} height={hDef}>
+  <foreignObject x={x0} y={yDef} width={W - x0} height={hDef}>
     <div class="def-host"><slot name="definition" /></div>
   </foreignObject>
 
   <!-- 7. 병용약 -->
-  <text x={x0} y={yDrugTitle} font-size="15" font-weight="700">{drugTitle}</text>
+  <text x={x0} y={yDrugTitle} font-size="16" font-weight="700">{drugTitle}</text>
   <g font-size="14">
     {#each legend as it, i}
-      {@const lx = x0 + [0, 270, 520, 705][i]}
+      {@const lx = x0 + legendX[i]}
       <rect x={lx} y={yLegend - 12} width="30" height="13" fill={C[it.key]} />
       <text x={lx + 38} y={yLegend}>{it.text}<tspan dx="8" fill={C.muted}>{it.n}</tspan></text>
     {/each}
@@ -517,7 +598,7 @@
   {#each comed as d, i}
     {@const cy = yComed + i * ROW + ROW / 2}
     <line x1={x0} x2={x1} y1={cy + ROW / 2} y2={cy + ROW / 2} stroke="#f0f2f5" />
-    <text x={x0 - 10} y={cy + 5} text-anchor="end" font-size="14" fill={d.category === 'unknown' ? '#2f3a46' : C[d.category]}>
+    <text x={x0 - 10} y={cy + 5} text-anchor="end" font-size="15" fill={d.category === 'unknown' ? '#2f3a46' : C[d.category]}>
       {trunc(d.label)}
     </text>
     <g clip-path="url(#{clipId})">
@@ -528,7 +609,7 @@
   {/each}
   {#if fluids.length}
     {@const cy = yComed + comed.length * ROW + ROW / 2}
-    <text x={x0 - 10} y={cy + 5} text-anchor="end" font-size="14" fill="#7d6b3d">Fluids, nutrition ({fluids.length})</text>
+    <text x={x0 - 10} y={cy + 5} text-anchor="end" font-size="15" fill="#7d6b3d">Fluids, nutrition ({fluids.length})</text>
     <g clip-path="url(#{clipId})">
       {#each fluidRanges as r}
         <rect x={barX(r[0])} y={cy - 6} width={barW(r[0], r[1])} height="12" fill={C.fluid} on:mousemove={(e) => show(e, fluidTip(hoveredDay(e, r)))} on:mouseleave={hide} />
@@ -572,7 +653,7 @@
   .fig-wrap { position: relative; }
   .sec-head { cursor: pointer; user-select: none; }
   .sec-head:hover rect { fill: #e2e8f0; }
-  .def-host { height: 100%; display: flex; align-items: center; font-size: 14px; line-height: 1.4; color: #1f2933; }
+  .def-host { height: 100%; display: flex; align-items: center; font-size: 15px; line-height: 1.4; color: #1f2933; }
   .tooltip {
     position: fixed; z-index: 1000; pointer-events: none;
     max-width: 340px; padding: 8px 11px; border-radius: 6px;

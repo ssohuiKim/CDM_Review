@@ -19,11 +19,11 @@
   let shownId;
   $: if (patient.study_id !== shownId) { shownId = patient.study_id; showAllDrugs = false; } // 환자를 바꾸면 발생일 약물 보기부터
   let figureHost;
+  let figure;
 
   const END = { DEATH: 'Death', DATA_CUTOFF: 'Data cutoff', LAST_VISIT: 'Last visit' };
   // 질병명이 들어가던 자리에 손상 유형(R값 기준)을 넣는다
   const INJURY = { HEPATOCELLULAR: 'Hepatocellular', MIXED: 'Mixed', CHOLESTATIC: 'Cholestatic' };
-  const GRADE_COLORS = ['#5b6470', '#f4b6a6', '#ec7f6b', '#d23c2d', '#8b1a1a'];
 
   $: lookup = createLookup(livertox);
   $: tl = buildTimeline(patient, lookup, thresholdKey, codeIngredients);
@@ -50,8 +50,17 @@
   const pan = (fraction) => { const d = (xMax - xMin) * fraction; setZoom(xMin + d, xMax + d); };
   $: rText = typeof f.r_ratio === 'number' ? `R ${f.r_ratio >= 10 ? f.r_ratio.toFixed(0) : f.r_ratio.toFixed(1)}` : '';
 
-  /** 현재 그림을 PNG로 저장 (브라우저 안에서 변환, 서버 호출 없음) */
+  /** 현재 그림을 PNG로 저장 (브라우저 안에서 변환, 서버 호출 없음). 접어 둔 그래프를 모두 펼치고 약은 전체를 담는다. */
   export async function exportPng() {
+    const before = showAllDrugs;
+    showAllDrugs = true; // withAllOpen의 tick()에서 화면에 함께 반영된다
+    try {
+      await figure?.withAllOpen(savePng);
+    } finally {
+      showAllDrugs = before;
+    }
+  }
+  async function savePng() {
     const svg = figureHost?.querySelector('svg');
     if (!svg) return;
     const [, , w, hgt] = svg.getAttribute('viewBox').split(' ').map(Number);
@@ -97,7 +106,7 @@
           <span>Target ICI: {h.targetIci} ({h.cycleDays}-day cycle)</span>
         </div>
         <div class="info-item">
-          <span>Onset: day {h.onsetDay}, CTCAE grade {h.ctcaeOnset}</span>
+          <span>Onset: day {h.onsetDay}, CTCAE grade {h.ctcaeOnset ?? 'cannot be determined'}{h.peak ? ` · Peak grade ${h.peak.grade} (day ${h.peak.day})` : ''}</span>
         </div>
       </div>
       <div class="info-row">
@@ -110,11 +119,6 @@
   </div>
 
   <div class="bar">
-    <div class="grades">
-      {#each GRADE_COLORS as c, i}
-        <span class="g"><b style="background:{c}"></b>Grade {i}</span>
-      {/each}
-    </div>
     {#if tl.domain.fullMin < -90}
       <div class="controls">
         <label><input type="checkbox" bind:checked={fullRange} /> Show earlier than 90 days before the first dose</label>
@@ -133,14 +137,9 @@
     <span class="hint">Drag on a chart to zoom to that period · Ctrl + wheel to zoom · Shift + drag to move</span>
   </div>
   <div class="figure" bind:this={figureHost}>
-    <PatientFigure {tl} {xMin} {xMax} thresholdLabel={THRESHOLDS[thresholdKey].label} {showAllDrugs} on:zoom={(e) => setZoom(e.detail.min, e.detail.max)}>
+    <PatientFigure bind:this={figure} {tl} {xMin} {xMax} thresholdLabel={THRESHOLDS[thresholdKey].label} {showAllDrugs} on:zoom={(e) => setZoom(e.detail.min, e.detail.max)}>
       <!-- 병용약 표 바로 위에 놓이는 간독성 약 기준 선택과 약 보기 선택 -->
       <div slot="definition" class="defs">
-        <div class="def">
-          <span class="lbl">Hepatotoxic drug definition (LiverTox)</span>
-          <label><input type="radio" bind:group={thresholdKey} value="main" /> {THRESHOLDS.main.label}</label>
-          <label><input type="radio" bind:group={thresholdKey} value="sensitivity" /> {THRESHOLDS.sensitivity.label} <small>(sensitivity analysis)</small></label>
-        </div>
         {#if tl.onsetDay != null}
           <div class="def">
             <span class="lbl">Drugs shown</span>
@@ -148,6 +147,11 @@
             <label><input type="radio" bind:group={showAllDrugs} value={true} /> All drugs</label>
           </div>
         {/if}
+        <div class="def">
+          <span class="lbl">Hepatotoxic drug definition (LiverTox)</span>
+          <label><input type="radio" bind:group={thresholdKey} value="main" /> {THRESHOLDS.main.label}</label>
+          <label><input type="radio" bind:group={thresholdKey} value="sensitivity" /> {THRESHOLDS.sensitivity.label} <small>(sensitivity analysis)</small></label>
+        </div>
       </div>
     </PatientFigure>
   </div>
@@ -177,10 +181,7 @@
   .info-icon { width: 15px; height: 15px; opacity: 0.8; }
 
   .bar { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 8px 0 8px var(--indent); }
-  .info-rows, .grades, .controls, .zoombar { --u: calc(100cqw / 1300); font-size: calc(14 * var(--u)); }
-  .grades { display: flex; gap: 14px; }
-  .g { display: inline-flex; align-items: center; gap: 6px; }
-  .g b { width: 18px; height: 14px; display: inline-block; }
+  .info-rows, .controls, .zoombar { --u: calc(100cqw / 1300); font-size: calc(14 * var(--u)); }
   .controls { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
   .zoombar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 4px var(--indent); }
   .zoombar .lbl { font-weight: 700; margin-right: 2px; }
@@ -190,11 +191,11 @@
   .zbtn.wide { padding: 0 10px; }
   .zoombar .range { color: #1d4ed8; font-weight: 700; margin-left: 6px; }
   .zoombar .hint { font-size: calc(13 * var(--u)); color: #6b7480; margin-left: 8px; }
-  .defs { display: flex; align-items: center; gap: 48px; }
+  .defs { display: flex; align-items: center; gap: 32px; }
   .def { display: flex; align-items: center; gap: 14px; white-space: nowrap; }
   .def .lbl { font-weight: 700; }
   .def label { display: inline-flex; align-items: center; gap: 5px; margin: 0; cursor: pointer; }
-  .def small { font-size: 13px; color: #6b7480; }
+  .def small { font-size: 14px; color: #6b7480; }
   .def input { margin: 0; }
   .controls label { display: inline-flex; align-items: center; gap: 5px; margin: 0; cursor: pointer; }
   .figure { background: #fff; }

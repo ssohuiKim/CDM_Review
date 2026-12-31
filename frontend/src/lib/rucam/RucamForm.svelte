@@ -7,7 +7,7 @@
   import { VERSIONS, itemsFor, optionsFor, CAUSES, JUDGEMENTS, suggestAlternativeCauses, versionForInjury } from './criteria.js';
   import { prefill } from './prefill.js';
   import { causeEvidence, relativeToOnset } from './evidence.js';
-  import { cardScore, scoreOf, optionScore, totalScore, confirmBlocker } from './scoring.js';
+  import { cardScore, scoreOf, optionScore, totalScore, confirmBlocker, migrateItem3 } from './scoring.js';
   import { loadAssessment, saveAssessment, assessmentKey } from './store.js';
   import { chatJson, buildItem4Request, parseItem4, buildItem5Request, parseItem5, buildItem7Request, parseItem7 } from './llm.js';
   import AiReasonModal from './AiReasonModal.svelte';
@@ -63,7 +63,7 @@
     if (my !== token) return;
     if (saved) {
       record = saved;
-      items = saved.items;
+      items = migrateItem3(version, saved.items);
       note = saved.note ?? '';
     } else {
       const now = new Date().toISOString();
@@ -97,7 +97,8 @@
   // ---- 상태 바꾸기 ----
   const patch = (id, part) => {
     items = { ...items, [id]: { ...items[id], ...part } };
-    if (errors[id]) errors = { ...errors, [id]: confirmBlocker(versionId, id, items, prefilled) }; // 이미 오류가 떠 있으면 지금 상태로 다시 검사
+    const card = id.startsWith('3_') ? '3' : id; // 3번의 요인을 고치면 3번 카드의 오류를 다시 검사한다
+    if (errors[card]) errors = { ...errors, [card]: confirmBlocker(versionId, card, items, prefilled) }; // 이미 오류가 떠 있으면 지금 상태로 다시 검사
   };
   const unconfirm = (id) => { if (items[id]?.confirmed) patch(id, { confirmed: false }); if (id !== '3' && ['3_alcohol', '3_age', '3_pregnancy'].includes(id)) patch('3', { confirmed: false }); };
   function choose(id, optionId) {
@@ -110,7 +111,10 @@
     if (causeId === 'imaging' && value && value !== 'no_data') sources.imaging = 'chart'; else if (causeId === 'imaging') delete sources.imaging;
     patch('5', { causes, sources, confirmed: false });
   }
-  function setCannot(id, checked) { patch(id, { cannotJudge: checked, confirmed: false, ...(checked ? {} : { reason: '' }) }); }
+  function setCannot(id, checked) {
+    patch(id, { cannotJudge: checked, confirmed: false, ...(checked ? {} : { reason: '' }) });
+    unconfirm(id);
+  }
   function setReason(id, reason) { patch(id, { reason }); }
 
   function confirm(id) {
@@ -124,7 +128,9 @@
       history: [...record.history, {
         at: new Date().toISOString(), item: id, action: 'confirmed', score_final: cardScore(versionId, id, items),
         score_prefilled: prefilledScore(id),
-        cannot_judge: !!items[id].cannotJudge, reason: items[id].reason || '',
+        cannot_judge: parts.some((p) => !!items[p].cannotJudge), reason: items[id].reason || '',
+        // 3번은 요인마다 판단 불가와 이유를 남긴다
+        ...(id === '3' ? { factors: Object.fromEntries(parts.map((p) => [p, { cannot_judge: !!items[p].cannotJudge, reason: items[p].reason || '' }])) } : {}),
         ai_filled: !!items[id].ai, ai_model: items[id].ai?.model ?? null, ai_answer_kept: aiKept(id, items[id])
       }]
     };
@@ -248,6 +254,15 @@
   }
 
   const badge = (st, id) => (st?.confirmed ? 'confirmed' : st?.cannotJudge ? 'cannot' : aiKept(id, st) ? 'ai' : st?.optionId && st.auto ? 'auto' : st?.optionId ? 'edited' : 'unset');
+  /** 3번 카드 머리의 배지는 요인들의 상태를 합쳐서 정한다 */
+  function item3State(parts, all) {
+    return {
+      confirmed: all['3'].confirmed,
+      cannotJudge: parts.every((p) => all[p].cannotJudge),
+      optionId: parts.every((p) => all[p].optionId || all[p].cannotJudge) ? 'x' : null,
+      auto: parts.every((p) => all[p].auto && !all[p].cannotJudge)
+    };
+  }
   const BADGE_TEXT = { confirmed: 'Confirmed', cannot: 'Cannot judge', ai: 'AI-filled', auto: 'Auto-filled', edited: 'Edited, not confirmed', unset: 'Not set' };
 </script>
 
@@ -264,7 +279,7 @@
       {@const id = def.id}
       {@const st = items[id]}
       {@const sc = shownScore(id, st)}
-      {@const b = badge(id === '3' ? { ...st, optionId: items_def.find((i) => i.id === '3').parts.every((p) => items[p]?.optionId) ? 'x' : null, auto: items_def.find((i) => i.id === '3').parts.every((p) => items[p]?.auto) } : st, id)}
+      {@const b = badge(id === '3' ? item3State(def.parts, items) : st, id)}
       <section class="card" class:done={st.confirmed}>
         <header>
           <h5><span class="no">{id}</span><span class="qt">{def.title}{#if def.sub}<small>{def.sub}</small>{/if}</span></h5>
@@ -315,7 +330,8 @@
         <!-- 3: 위험 요인 합산 -->
         {#if id === '3'}
           {#each def.parts as part}
-            {@const pick = st.cannotJudge ? '' : items[part].optionId ?? ''}
+            {@const factor = items[part]}
+            {@const pick = factor.cannotJudge ? '' : factor.optionId ?? ''}
             <div class="sub">
               <div class="subhead">
                 <strong>{part === '3_alcohol' ? 'Alcohol use' : part === '3_age' ? 'Age' : 'Pregnancy'}</strong>
@@ -328,12 +344,16 @@
               </div>
               {#each prefilled[part].alerts as line}<p class="alert">{line}</p>{/each}
               <div class="ans">
-                <select class="answer" value={pick} disabled={st.confirmed || st.cannotJudge} on:change={(e) => choose(part, e.target.value || null)}>
+                <select class="answer" value={pick} disabled={st.confirmed || factor.cannotJudge} on:change={(e) => choose(part, e.target.value || null)}>
                   <option value="">Select an answer…</option>
                   {#each options[part] as o}<option value={o.id}>{o.label}  [{fmt(o.score)}]</option>{/each}
                 </select>
                 {#if pick && optLabel(part, pick).length > 40}<p class="echo">{optText(part, pick)}</p>{/if}
               </div>
+              <label class="chk"><input type="checkbox" checked={factor.cannotJudge} disabled={st.confirmed} on:change={(e) => setCannot(part, e.target.checked)} /> Cannot judge (score 0)</label>
+              {#if factor.cannotJudge}
+                <textarea rows="2" placeholder="Why can this factor not be judged?" value={factor.reason} disabled={st.confirmed} on:input={(e) => setReason(part, e.target.value)}></textarea>
+              {/if}
             </div>
           {/each}
         {/if}
@@ -382,8 +402,10 @@
         {/if}
 
         <!-- 공통: 판단 불가, 이유, 확정 -->
-        <label class="chk"><input type="checkbox" checked={st.cannotJudge} disabled={st.confirmed} on:change={(e) => setCannot(id, e.target.checked)} /> Cannot judge (score 0)</label>
-        {#if st.cannotJudge || (id !== '3' && st.optionId && prefilled[id]?.optionId && st.optionId !== prefilled[id].optionId) || (id === '3' && def.parts.some((p) => items[p].optionId && prefilled[p]?.optionId && items[p].optionId !== prefilled[p].optionId))}
+        {#if id !== '3'}
+          <label class="chk"><input type="checkbox" checked={st.cannotJudge} disabled={st.confirmed} on:change={(e) => setCannot(id, e.target.checked)} /> Cannot judge (score 0)</label>
+        {/if}
+        {#if st.cannotJudge || (id !== '3' && st.optionId && prefilled[id]?.optionId && st.optionId !== prefilled[id].optionId) || (id === '3' && def.parts.some((p) => !items[p].cannotJudge && items[p].optionId && prefilled[p]?.optionId && items[p].optionId !== prefilled[p].optionId))}
           <textarea rows="2" placeholder={st.cannotJudge ? 'Why can this item not be judged?' : 'Why did you change the auto-filled answer?'} value={st.reason} disabled={st.confirmed} on:input={(e) => setReason(id, e.target.value)}></textarea>
         {/if}
         {#if errors[id]}<p class="error">{errors[id]}</p>{/if}

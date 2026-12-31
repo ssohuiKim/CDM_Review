@@ -25,9 +25,19 @@ export function item3Score(versionId, items) {
   return sc.some((s) => s == null) ? null : sc.reduce((a, b) => a + b, 0);
 }
 
+const FACTOR_NAME = { '3_alcohol': 'Alcohol use', '3_age': 'Age', '3_pregnancy': 'Pregnancy' };
+
+/** 예전에는 3번 전체에 판단 불가가 하나였다. 그렇게 저장한 평가는 모든 요인에 표시한 것으로 옮긴다. */
+export function migrateItem3(versionId, items) {
+  if (!items['3']?.cannotJudge) return items;
+  const out = { ...items, 3: { ...items['3'], cannotJudge: false, reason: '' } };
+  for (const p of itemsFor(versionId).find((i) => i.id === '3').parts) out[p] = { ...items[p], cannotJudge: true, reason: items['3'].reason ?? '' };
+  return out;
+}
+
 /** 확정 단위(카드) 하나의 점수 */
 export function cardScore(versionId, itemId, items) {
-  if (itemId === '3') return items['3']?.cannotJudge ? 0 : item3Score(versionId, items);
+  if (itemId === '3') return item3Score(versionId, items); // 판단 불가는 요인마다 표시한다
   return scoreOf(versionId, itemId, items[itemId]);
 }
 
@@ -51,14 +61,18 @@ export function confirmBlocker(versionId, itemId, items, prefilled) {
     const unjudged = CAUSES.filter((c) => !st.causes?.[c.id]);
     if (unjudged.length) return `Judge all ${CAUSES.length} causes (${unjudged.length} left).`;
   }
+  if (itemId === '3') {
+    const noReason = parts.find((p) => items[p]?.cannotJudge && !(items[p].reason || '').trim());
+    if (noReason) return `Write the reason you cannot judge: ${FACTOR_NAME[noReason]}.`;
+  }
   if (!st.cannotJudge) {
     for (const p of parts) {
       const s = items[p];
-      if (!s?.optionId) return itemId === '3' ? 'Answer all risk factors.' : 'Select an answer.';
+      if (!s?.optionId && !s?.cannotJudge) return itemId === '3' ? 'Answer all risk factors.' : 'Select an answer.';
     }
   }
   // 미리 채운 값을 사람이 바꿨다면 이유가 필요하다
-  const changed = parts.some((p) => prefilled[p]?.optionId && items[p]?.optionId && items[p].optionId !== prefilled[p].optionId);
+  const changed = parts.some((p) => !items[p]?.cannotJudge && prefilled[p]?.optionId && items[p]?.optionId && items[p].optionId !== prefilled[p].optionId);
   if (changed && !st.cannotJudge && !(st.reason || '').trim()) return 'You changed the auto-filled answer. Write the reason.';
   if (itemId === '5' && !st.cannotJudge) {
     const score = scoreOf(versionId, '5', st);
