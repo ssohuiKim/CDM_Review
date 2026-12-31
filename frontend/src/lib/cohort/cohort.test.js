@@ -7,7 +7,7 @@ import { readXlsx } from './xlsx.js';
 import { parseMaster, isMasterRows } from './master.js';
 import { createLookup, classifyDrug, splitIngredients, NOT_IN_LIST } from './livertox.js';
 import { gradeTest, gradeByDay, baselineFrom } from './ctcae.js';
-import { dailyRatios, preOnsetRatio, buildTimeline, shortDrugLabel } from './timeline.js';
+import { dailyRatios, preOnsetRatio, buildTimeline, shortDrugLabel, givenOn } from './timeline.js';
 import { logAxis, pickLabelPoints, dayTicks } from './scale.js';
 import { inferCodeIngredients } from './codeProducts.js';
 
@@ -210,4 +210,14 @@ test('일수 눈금: 확대한 좁은 구간에서도 1, 2, 5일 단위 눈금�
   assert.ok(narrow.every((t, i) => i === 0 || t - narrow[i - 1] === step), '일정한 간격');
   assert.deepEqual(dayTicks(10, 14), [10, 11, 12, 13, 14]);
   assert.equal(dayTicks(-90, 520)[1] - dayTicks(-90, 520)[0], 100, '넓은 구간은 예전처럼 굵은 눈금');
+});
+
+test('발생일 투여 약 고르기: 구간의 첫날·마지막 날 포함', () => {
+  const drugs = [
+    { name: 'starts', ranges: [[10, 12]] },
+    { name: 'ends', ranges: [[1, 2], [8, 10]] },
+    { name: 'before', ranges: [[1, 9]] },
+    { name: 'after', ranges: [[11, 20]] }
+  ];
+  assert.deepEqual(givenOn(drugs, 10).map((d) => d.name), ['starts', 'ends']);
 });

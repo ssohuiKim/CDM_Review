@@ -1,9 +1,11 @@
 <script>
   // 환자별 경과 그림 (웹툴 화면 예시). 위에서부터:
-  //   간독성 등급, ICI 투약, 간수치(ALT·AST / ALP·총빌리루빈), 병용약, 췌장염·담관염 소견(참고), 간독성 약물 비율(참고)
+  //   간독성 등급, ICI 투약, 접었다 펴는 그래프 4개(ALT·AST / ALP·총빌리루빈 / 췌장염·담관염 / 간독성 약물 비율), 병용약
+  //   병용약은 처음에는 발생일에 투여 기록이 있는 약만 보여주고, showAllDrugs면 전체를 보여준다.
   // 값 계산은 timeline.js가 하고, 여기서는 그리기만 한다.
   import { linear, logScale, logAxis, dayTicks, pickLabelPoints } from './scale.js';
   import VLines from './VLines.svelte';
+  import { givenOn } from './timeline.js';
   import { createPopperActions } from 'svelte-popperjs';
   import { createEventDispatcher } from 'svelte';
 
@@ -11,6 +13,12 @@
   export let xMin;
   export let xMax;
   export let thresholdLabel = 'A, B';
+  export let showAllDrugs = false;
+
+  // 그래프 4개의 접힘 상태. 처음에는 모두 접혀 있고, 환자를 바꿔도 유지된다.
+  let open = { alt: false, alp: false, pan: false, ratio: false };
+  const toggle = (key) => { hide(); open = { ...open, [key]: !open[key] }; };
+  const onHeadKey = (e, key) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(key); } };
 
   const C = {
     grade: ['#5b6470', '#f4b6a6', '#ec7f6b', '#d23c2d', '#8b1a1a'],
@@ -25,6 +33,7 @@
   const x0 = L, x1 = W - R;
   const ROW = 22; // 병용약 한 줄의 높이 (막대 높이는 12)
 
+  $: clipId = `plot-clip-${tl.id}`;
   $: x = linear([xMin, xMax], [x0, x1]);
   $: dayW = (x1 - x0) / (xMax - xMin);
   $: ticks = dayTicks(xMin, xMax);
@@ -46,7 +55,7 @@
   const dayAt = (vx) => xMin + ((vx - x0) / (x1 - x0)) * (xMax - xMin);
   function onDown(e) {
     if (e.button !== 0) return;
-    if (e.target.closest && e.target.closest('foreignObject')) return; // 간독성 기준 선택 줄은 그대로 눌리게
+    if (e.target.closest && e.target.closest('foreignObject, .sec-head')) return; // 선택 줄과 접기 제목은 그대로 눌리게
     const vx = toVbX(e.clientX);
     if (vx < x0 || vx > x1) return;
     hide();
@@ -94,29 +103,41 @@
   // 발생일과 끝이 가까워 두 라벨이 겹치게 되면 발생일 라벨만 왼쪽으로 민다
   $: onsetCx = xOn != null && xEnd != null && xEnd - xOn < (wOn + wEnd) / 2 + 10 ? xEnd - (wOn + wEnd) / 2 - 10 : xOn;
 
+  // ---- 병용약: 발생일에 투여한 약만 / 전체 ----
+  $: onsetOnly = !showAllDrugs && tl.onsetDay != null;
+  $: comed = onsetOnly ? givenOn(tl.comed, tl.onsetDay) : tl.comed;
+  $: fluids = onsetOnly ? givenOn(tl.fluids, tl.onsetDay) : tl.fluids;
+  $: drugTotal = tl.comed.length + tl.fluids.length;
+  $: drugTitle = onsetOnly
+    ? `Co-medications given on the onset day (day ${tl.onsetDay}): ${comed.length + fluids.length} of ${drugTotal}`
+    : `All co-medications: ${drugTotal}`;
+
   // ---- 세로 배치 ----
   $: iciRows = tl.ici.length;
-  $: fluidRows = tl.fluids.length ? 1 : 0;
-  $: nComed = tl.comed.length + fluidRows;
+  $: nComed = comed.length + (fluids.length ? 1 : 0);
   $: yGrade = 48; // 위쪽 라벨 두 줄과 여백이 들어갈 자리
   $: yIci = yGrade + 34 + 20;
-  const SECTION_GAP = 45; // 패널 사이 간격 기준: ALP/빌리루빈 그래프 아래 끝에서 'Hepatotoxic drug definition' 줄까지의 거리
-  $: yLab1 = yIci + iciRows * 34 + SECTION_GAP;
-  $: hLab = 190;
-  $: yLab2 = yLab1 + hLab + SECTION_GAP;
-  $: yDef = yLab2 + hLab + SECTION_GAP; // 'Hepatotoxic drug definition' 선택 줄 (ALP/빌리루빈 그래프 바로 아래)
-  $: hDef = 26;
-  $: yLegend = yLab2 + hLab + 90; // 범례는 선택 줄 아래, 병용약 표 바로 위
+  $: yIciEnd = yIci + iciRows * 34;
+  const HEAD = 28;     // 접기 제목 줄의 높이
+  const SUB = 30;      // 참고 그래프의 범례·설명 줄
+  const AXIS = 36;     // 그래프 아래 날짜 눈금 자리
+  const hLab = 190, hPan = 92, hRatio = 100;
+  const secH = (isOpen, body) => (isOpen ? HEAD + body + AXIS : HEAD + 6);
+  $: yHead1 = yIciEnd + 24;
+  $: yHead2 = yHead1 + secH(open.alt, 12 + hLab);
+  $: yHead3 = yHead2 + secH(open.alp, 12 + hLab);
+  $: yHead4 = yHead3 + secH(open.pan, SUB + hPan);
+  $: yLab1 = yHead1 + HEAD + 12;
+  $: yLab2 = yHead2 + HEAD + 12;
+  $: yPan = yHead3 + HEAD + SUB;
+  $: yRatio = yHead4 + HEAD + SUB;
+  $: yDef = yHead4 + secH(open.ratio, SUB + hRatio) + 16; // 약 기준·보기 선택 줄 (병용약 표 바로 위)
+  const hDef = 26;
+  $: yDrugTitle = yDef + hDef + 26;
+  $: yLegend = yDrugTitle + 28;
   $: yComed = yLegend + 16;
   $: hComed = Math.max(nComed, 1) * ROW;
-  $: yPan = yComed + hComed + 76;
-  $: hPan = 92;
-  $: yRatio = yPan + hPan + 62;
-  // 참고 패널 두 개의 머리 줄(범례와 설명 글자)의 기준선: 패널 위쪽에서 이만큼 위. 값이 작을수록 아래 그래프에 가까워진다.
-  $: yPanHead = yPan - 10;
-  $: yRatioHead = yRatio - 10;
-  $: hRatio = 100;
-  $: yNote = yRatio + hRatio + 56;
+  $: yNote = yComed + hComed + 90;
   $: H = yNote + 80;
 
   // ---- 검사 패널 ----
@@ -147,7 +168,7 @@
     }
     return out;
   }
-  $: fluidRanges = mergeRanges(tl.fluids);
+  $: fluidRanges = mergeRanges(fluids);
   // ---- 마우스를 올리면 뜨는 팝업 (기존 hover.svelte와 같은 방식: popper.js + 마우스 위치의 가상 기준점) ----
   const [popperRef, popperContent] = createPopperActions({
     placement: 'top',
@@ -203,11 +224,11 @@
   }
 
   function fluidTip(day) {
-    const given = tl.fluids.filter((f) => f.ranges.some(([a, b]) => a <= day && day <= b)).map((f) => f.name);
+    const given = givenOn(fluids, day).map((f) => f.name);
     return {
       title: 'Fluids, nutrition, vitamins',
       lines: [
-        { kind: 'fluid', text: `Not looked up in LiverTox. ${given.length} of ${tl.fluids.length} given on this day.` },
+        { kind: 'fluid', text: `Not looked up in LiverTox. ${given.length} of ${fluids.length} given on this day.` },
         ...given.slice(0, 18).map((n) => ({ text: n })),
         ...(given.length > 18 ? [{ muted: true, text: `+${given.length - 18} more` }] : []),
         ...dayLines(day)
@@ -240,11 +261,12 @@
   const trunc = (s, n = 31) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
   const barX = (a) => x(a);
   const barW = (a, b) => Math.max(3, x(b + 1) - x(a));
+  const countOf = (list, cat) => list.filter((d) => d.category === cat).length;
   $: legend = [
-    { key: 'hepatotoxic', text: `Hepatotoxic (LiverTox ${thresholdLabel})`, n: tl.counts.hepatotoxic },
-    { key: 'unknown', text: 'Unknown (X, not in list)', n: tl.counts.unknown },
-    { key: 'not', text: 'Not hepatotoxic', n: tl.counts.not },
-    { key: 'fluid', text: 'Fluids/nutrition (not queried)', n: tl.counts.fluid }
+    { key: 'hepatotoxic', text: `Hepatotoxic (LiverTox ${thresholdLabel})`, n: countOf(comed, 'hepatotoxic') },
+    { key: 'unknown', text: 'Unknown (X, not in list)', n: countOf(comed, 'unknown') },
+    { key: 'not', text: 'Not hepatotoxic', n: countOf(comed, 'not') },
+    { key: 'fluid', text: 'Fluids/nutrition (not queried)', n: fluids.length }
   ];
 
   // ---- 췌장염·담관염 (참고) ----
@@ -292,7 +314,7 @@
 <svg bind:this={svgEl} on:mousedown={onDown} on:wheel|nonpassive={onWheel} viewBox="0 0 {W} {H}" width="100%" role="img" aria-label="Patient {tl.id}: ICI dosing and hepatotoxicity course"
      font-family="Arial,'Liberation Sans',Helvetica,sans-serif" fill={C.text}>
   <defs>
-    <clipPath id="plot-clip"><rect x={x0 - 1} y="0" width={x1 - x0 + 2} height={H} /></clipPath>
+    <clipPath id={clipId}><rect x={x0 - 1} y="0" width={x1 - x0 + 2} height={H} /></clipPath>
   </defs>
 
   <!-- 상단: 발생일·종료 라벨. 두 줄(이름, 날짜)을 가운데 맞춤으로 각자의 세로선 위에 둔다.
@@ -308,8 +330,8 @@
 
   <!-- 1. 간독성 등급 -->
   <text x={x0 - 12} y={yGrade + 15} text-anchor="end" font-size="15" font-weight="700">Hepatotoxicity grade</text>
-  <text x={x0 - 12} y={yGrade + 33} text-anchor="end" font-size="14" font-weight="600" fill={C.muted}>(CTCAE v6.0)</text>
-  <g clip-path="url(#plot-clip)">
+  <text x={x0 - 12} y={yGrade + 33} text-anchor="end" font-size="13" fill={C.muted}>(CTCAE v6.0)</text>
+  <g clip-path="url(#{clipId})">
     {#each tl.grades as g}
       <rect x={x(g.day) - Math.max(3, dayW) / 2} y={yGrade} width={Math.max(3, dayW)} height="34" fill={C.grade[g.grade]}
             on:mousemove={(e) => show(e, gradeTip(g))} on:mouseleave={hide} />
@@ -320,7 +342,7 @@
   {#each tl.ici as t, i}
     {@const cy = yIci + i * 34 + 17}
     <text x={x0 - 12} y={cy + 5} text-anchor="end" font-size="15" font-weight="700">{t.name}</text>
-    <g clip-path="url(#plot-clip)">
+    <g clip-path="url(#{clipId})">
       <line x1={x(Math.min(...t.days))} x2={x(Math.max(...t.days))} y1={cy} y2={cy} stroke={C.ici} stroke-width="3" />
       {#each t.days as d, di}
         <rect x={x(d) - 5} y={cy - 10} width="10" height="20" rx="1.5" fill={C.ici} stroke={C.iciStroke} stroke-width="1"
@@ -329,18 +351,21 @@
     </g>
   {/each}
 
-  <VLines {x} {xMin} {xMax} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yGrade - 6} y2={yLab1} />
+  <VLines {x} {xMin} {xMax} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yGrade - 6} y2={yIciEnd} />
 
   <!-- 3. ALT, AST -->
+  <g class="sec-head" role="button" tabindex="0" aria-expanded={open.alt} on:click={() => toggle('alt')} on:keydown={(e) => onHeadKey(e, 'alt')}>
+    <rect x="8" y={yHead1} width={x1 - 8} height={HEAD} rx="4" fill="#eef1f5" />
+    <text x="20" y={yHead1 + 19} font-size="15" font-weight="700">{open.alt ? '▼' : '▶'} ALT, AST (× ULN)</text>
+  </g>
+  {#if open.alt}
   {#each ax1.ticks as t}
     <line x1={x0} x2={x1} y1={y1s(t)} y2={y1s(t)} stroke={t === 1 ? C.uln : C.grid} stroke-width={t === 1 ? 2.5 : 1} />
-    <text x={x0 - 8} y={y1s(t) + 5} text-anchor="end" font-size="14">{t}</text>
+    <text x={x0 - 8} y={y1s(t) + 5} text-anchor="end" font-size="13">{t}</text>
   {/each}
-  <text x={x0 - 52} y={yLab1 + hLab / 2 - 6} text-anchor="end" font-size="15" font-weight="700">ALT, AST</text>
-  <text x={x0 - 52} y={yLab1 + hLab / 2 + 14} text-anchor="end" font-size="15" font-weight="700">(× ULN)</text>
   <line x1={x0} x2={x1} y1={yLab1 + hLab} y2={yLab1 + hLab} stroke={C.text} />
   <line x1={x0} x2={x0} y1={yLab1} y2={yLab1 + hLab} stroke={C.text} />
-  <g clip-path="url(#plot-clip)">
+  <g clip-path="url(#{clipId})">
     <polyline points={line(tl.labs.ast, x, y1s)} fill="none" stroke="#5b6470" stroke-width="1.4" />
     {#each tl.labs.ast as p}
       <path d={tri(x(p[0]), y1s(p[1]))} fill="#fff" stroke="#5b6470" stroke-width="1.2" on:mousemove={(e) => show(e, labTip('ast', p))} on:mouseleave={hide} />
@@ -360,17 +385,25 @@
     <text x="152" y="5">AST</text>
   </g>
   <VLines {x} {xMin} {xMax} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yLab1} y2={yLab1 + hLab} />
+  {#each ticks as t}
+    <line x1={x(t)} x2={x(t)} y1={yLab1 + hLab} y2={yLab1 + hLab + 6} stroke={C.text} />
+    <text x={x(t)} y={yLab1 + hLab + 24} text-anchor="middle" font-size="13">{t}</text>
+  {/each}
+  {/if}
 
   <!-- 4. ALP, 총빌리루빈 -->
+  <g class="sec-head" role="button" tabindex="0" aria-expanded={open.alp} on:click={() => toggle('alp')} on:keydown={(e) => onHeadKey(e, 'alp')}>
+    <rect x="8" y={yHead2} width={x1 - 8} height={HEAD} rx="4" fill="#eef1f5" />
+    <text x="20" y={yHead2 + 19} font-size="15" font-weight="700">{open.alp ? '▼' : '▶'} ALP, total bilirubin (× ULN)</text>
+  </g>
+  {#if open.alp}
   {#each ax2.ticks as t}
     <line x1={x0} x2={x1} y1={y2s(t)} y2={y2s(t)} stroke={t === 1 ? C.uln : C.grid} stroke-width={t === 1 ? 2.5 : 1} />
-    <text x={x0 - 8} y={y2s(t) + 5} text-anchor="end" font-size="14">{t}</text>
+    <text x={x0 - 8} y={y2s(t) + 5} text-anchor="end" font-size="13">{t}</text>
   {/each}
-  <text x={x0 - 52} y={yLab2 + hLab / 2 - 6} text-anchor="end" font-size="15" font-weight="700">ALP, total bilirubin</text>
-  <text x={x0 - 52} y={yLab2 + hLab / 2 + 14} text-anchor="end" font-size="15" font-weight="700">(× ULN)</text>
   <line x1={x0} x2={x1} y1={yLab2 + hLab} y2={yLab2 + hLab} stroke={C.text} />
   <line x1={x0} x2={x0} y1={yLab2} y2={yLab2 + hLab} stroke={C.text} />
-  <g clip-path="url(#plot-clip)">
+  <g clip-path="url(#{clipId})">
     <polyline points={line(tl.labs.tbil, x, y2s)} fill="none" stroke="#5b6470" stroke-width="1.4" />
     {#each tl.labs.tbil as p}
       <path d={tri(x(p[0]), y2s(p[1]))} fill="#fff" stroke="#5b6470" stroke-width="1.2" on:mousemove={(e) => show(e, labTip('tbil', p))} on:mouseleave={hide} />
@@ -392,15 +425,87 @@
   <VLines {x} {xMin} {xMax} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yLab2} y2={yLab2 + hLab} />
   {#each ticks as t}
     <line x1={x(t)} x2={x(t)} y1={yLab2 + hLab} y2={yLab2 + hLab + 6} stroke={C.text} />
-    <text x={x(t)} y={yLab2 + hLab + 24} text-anchor="middle" font-size="15">{t}</text>
+    <text x={x(t)} y={yLab2 + hLab + 24} text-anchor="middle" font-size="13">{t}</text>
   {/each}
+  {/if}
 
-  <!-- 간독성 약 기준 선택: 부모(PatientView)가 slot으로 채운다. foreignObject라서 그림과 같은 비율로 커지고 줄어든다. -->
+  <!-- 5. 췌장염·담관염 소견 (참고) -->
+  <g class="sec-head" role="button" tabindex="0" aria-expanded={open.pan} on:click={() => toggle('pan')} on:keydown={(e) => onHeadKey(e, 'pan')}>
+    <rect x="8" y={yHead3} width={x1 - 8} height={HEAD} rx="4" fill="#eef1f5" />
+    <text x="20" y={yHead3 + 19} font-size="15" font-weight="700">{open.pan ? '▼' : '▶'} Pancreatitis / cholangitis (reference, × ULN)</text>
+  </g>
+  {#if open.pan}
+    <text x={x1} y={yPan - 12} text-anchor="end" font-size="14" fill={C.text}>
+      {dxText('Acute pancreatitis', tl.pancreas.pancreatitisDay)}  ·  {dxText('Cholangitis', tl.pancreas.cholangitisDay)}  ·  (▼ diagnosis day)
+    </text>
+    <g font-size="14" fill={C.text} transform="translate({x0 + 4},{yPan - 12})">
+      <line x1="0" x2="26" y1="-4" y2="-4" stroke={C.text} stroke-width="2.4" /><circle cx="13" cy="-4" r="3.6" fill={C.text} /><text x="32" y="0">lipase</text>
+      <line x1="90" x2="116" y1="-4" y2="-4" stroke="#5b6470" stroke-width="1.4" /><path d={tri(103, -4)} fill="#fff" stroke="#5b6470" /><text x="122" y="0">amylase</text>
+    </g>
+        <line x1={x0} x2={x1} y1={yPan + hPan} y2={yPan + hPan} stroke={C.text} />
+    <line x1={x0} x2={x0} y1={yPan} y2={yPan + hPan} stroke={C.text} />
+    {#each axP.ticks as t}
+      <line x1={x0} x2={x1} y1={yPs(t)} y2={yPs(t)} stroke={t === 1 ? C.uln : C.grid} stroke-width={t === 1 ? 2 : 1} />
+      <text x={x0 - 8} y={yPs(t) + 4} text-anchor="end" font-size="13" fill={C.text}>{t}</text>
+    {/each}
+    {#if hasPancreasLabs}
+      <g clip-path="url(#{clipId})">
+        <polyline points={line(amylase, x, yPs)} fill="none" stroke="#5b6470" stroke-width="1.4" />
+        {#each amylase as p}<path d={tri(x(p[0]), yPs(p[1]))} fill="#fff" stroke="#5b6470" stroke-width="1.2" on:mousemove={(e) => show(e, refTip('amylase', p))} on:mouseleave={hide} />{/each}
+        <polyline points={line(lipase, x, yPs)} fill="none" stroke={C.text} stroke-width="2.4" />
+        {#each lipase as p}<circle cx={x(p[0])} cy={yPs(p[1])} r="3.6" fill={C.text} on:mousemove={(e) => show(e, refTip('lipase', p))} on:mouseleave={hide} />{/each}
+      </g>
+    {:else}
+      <text x={(x0 + x1) / 2} y={yPan + hPan / 2 + 4} text-anchor="middle" font-size="14" fill={C.text} stroke="#fff" stroke-width="4" paint-order="stroke">No lipase / amylase results (no data)</text>
+    {/if}
+    {#each dxMarks as m}
+      <path d="M{x(m.day) - 6},{yPan - 2} L{x(m.day) + 6},{yPan - 2} L{x(m.day)},{yPan + 10} Z" fill={C.text} on:mousemove={(e) => show(e, dxTip(m))} on:mouseleave={hide} />
+    {/each}
+    <VLines {x} {xMin} {xMax} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yPan} y2={yPan + hPan} />
+    {#each ticks as t}<text x={x(t)} y={yPan + hPan + 18} text-anchor="middle" font-size="13" fill={C.text}>{t}</text>{/each}
+  {/if}
+
+  <!-- 6. 간독성 약물 비율 (참고) -->
+  <g class="sec-head" role="button" tabindex="0" aria-expanded={open.ratio} on:click={() => toggle('ratio')} on:keydown={(e) => onHeadKey(e, 'ratio')}>
+    <rect x="8" y={yHead4} width={x1 - 8} height={HEAD} rx="4" fill="#eef1f5" />
+    <text x="20" y={yHead4 + 19} font-size="15" font-weight="700">{open.ratio ? '▼' : '▶'} Hepatotoxic drug ratio (reference, paper metric)</text>
+  </g>
+  {#if open.ratio}
+    <text x={x1} y={yRatio - 12} text-anchor="end" font-size="14" fill={C.text}>{preText}</text>
+    <g font-size="14" fill={C.text} transform="translate({x0 + 4},{yRatio - 12})">
+      <rect x="0" y="-11" width="20" height="12" fill="#9aa3ad" /><text x="26" y="0">Daily</text>
+      <line x1="70" x2="96" y1="-5" y2="-5" stroke={C.text} stroke-width="2.4" /><text x="102" y="0">7-day cumulative</text>
+      <line x1="235" x2="261" y1="-5" y2="-5" stroke={C.text} stroke-dasharray="1 3" stroke-width="2" /><text x="267" y="0">No co-medication (not computable)</text>
+    </g>
+        <line x1={x0} x2={x1} y1={yRatio + hRatio} y2={yRatio + hRatio} stroke={C.text} />
+    <line x1={x0} x2={x0} y1={yRatio} y2={yRatio + hRatio} stroke={C.text} />
+    {#each [0, ratioMax / 2, ratioMax] as t}
+      <line x1={x0} x2={x1} y1={yRs(t)} y2={yRs(t)} stroke={C.grid} />
+      <text x={x0 - 8} y={yRs(t) + 4} text-anchor="end" font-size="13" fill={C.text}>{Math.round(t * 100)}%</text>
+    {/each}
+    <g clip-path="url(#{clipId})">
+      {#each ratioDays as r}
+        {#if r.ratio != null && r.ratio > 0}
+          <rect x={x(r.day)} y={yRs(r.ratio)} width={Math.max(1, dayW)} height={yRatio + hRatio - yRs(r.ratio)} fill="#9aa3ad"
+                on:mousemove={(e) => show(e, ratioTip(r))} on:mouseleave={hide} />
+        {/if}
+      {/each}
+      {#each gapRuns as g}
+        <line x1={x(g[0])} x2={x(g[1] + 1)} y1={yRatio + hRatio - 3} y2={yRatio + hRatio - 3} stroke={C.text} stroke-dasharray="1 3" stroke-width="2" />
+      {/each}
+      <path d={cumPath} fill="none" stroke={C.text} stroke-width="2.4" />
+    </g>
+    <VLines {x} {xMin} {xMax} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yRatio} y2={yRatio + hRatio} />
+    {#each ticks as t}<text x={x(t)} y={yRatio + hRatio + 18} text-anchor="middle" font-size="13" fill={C.text}>{t}</text>{/each}
+  {/if}
+
+  <!-- 간독성 약 기준·약 보기 선택: 부모(PatientView)가 slot으로 채운다. foreignObject라서 그림과 같은 비율로 커지고 줄어든다. -->
   <foreignObject x={x0} y={yDef} width={x1 - x0} height={hDef}>
     <div class="def-host"><slot name="definition" /></div>
   </foreignObject>
 
-  <!-- 5. 병용약 -->
+  <!-- 7. 병용약 -->
+  <text x={x0} y={yDrugTitle} font-size="15" font-weight="700">{drugTitle}</text>
   <g font-size="14">
     {#each legend as it, i}
       {@const lx = x0 + [0, 270, 520, 705][i]}
@@ -409,103 +514,39 @@
     {/each}
   </g>
   <!-- 약 상세 팝업은 투여한 날(막대) 위에서만 뜬다. 약 이름과 막대 사이의 빈 곳에는 뜨지 않는다. -->
-  {#each tl.comed as d, i}
+  {#each comed as d, i}
     {@const cy = yComed + i * ROW + ROW / 2}
     <line x1={x0} x2={x1} y1={cy + ROW / 2} y2={cy + ROW / 2} stroke="#f0f2f5" />
     <text x={x0 - 10} y={cy + 5} text-anchor="end" font-size="14" fill={d.category === 'unknown' ? '#2f3a46' : C[d.category]}>
       {trunc(d.label)}
     </text>
-    <g clip-path="url(#plot-clip)">
+    <g clip-path="url(#{clipId})">
       {#each d.ranges as r}
         <rect x={barX(r[0])} y={cy - 6} width={barW(r[0], r[1])} height="12" fill={C[d.category]} on:mousemove={(e) => show(e, drugTip(d, hoveredDay(e, r)))} on:mouseleave={hide} />
       {/each}
     </g>
   {/each}
-  {#if tl.fluids.length}
-    {@const cy = yComed + tl.comed.length * ROW + ROW / 2}
-    <text x={x0 - 10} y={cy + 5} text-anchor="end" font-size="14" fill="#7d6b3d">Fluids, nutrition ({tl.fluids.length})</text>
-    <g clip-path="url(#plot-clip)">
+  {#if fluids.length}
+    {@const cy = yComed + comed.length * ROW + ROW / 2}
+    <text x={x0 - 10} y={cy + 5} text-anchor="end" font-size="14" fill="#7d6b3d">Fluids, nutrition ({fluids.length})</text>
+    <g clip-path="url(#{clipId})">
       {#each fluidRanges as r}
         <rect x={barX(r[0])} y={cy - 6} width={barW(r[0], r[1])} height="12" fill={C.fluid} on:mousemove={(e) => show(e, fluidTip(hoveredDay(e, r)))} on:mouseleave={hide} />
       {/each}
     </g>
   {/if}
+  {#if !nComed}
+    <text x={(x0 + x1) / 2} y={yComed + 16} text-anchor="middle" font-size="14" fill={C.muted}>{onsetOnly ? 'No co-medication recorded on the onset day' : 'No co-medication recorded'}</text>
+  {/if}
   <line x1={x0} x2={x1} y1={yComed + hComed} y2={yComed + hComed} stroke={C.text} />
   <VLines {x} {xMin} {xMax} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yComed - 6} y2={yComed + hComed} />
   {#each ticks as t}
     <line x1={x(t)} x2={x(t)} y1={yComed + hComed} y2={yComed + hComed + 6} stroke={C.text} />
-    <text x={x(t)} y={yComed + hComed + 20} text-anchor="middle" font-size="15">{t}</text>
+    <text x={x(t)} y={yComed + hComed + 20} text-anchor="middle" font-size="13">{t}</text>
   {/each}
-  <text x={(x0 + x1) / 2} y={yComed + hComed + 50} text-anchor="middle" font-size="16">Days from first ICI dose</text>
+  <text x={(x0 + x1) / 2} y={yComed + hComed + 50} text-anchor="middle" font-size="14">Days from first ICI dose</text>
 
-  <!-- 6. 참고: 췌장염·담관염 소견 (눈에 덜 띄게) -->
-  <g opacity="0.8">
-    <text x={x1} y={yPanHead} text-anchor="end" font-size="13" fill={C.muted}>
-      {dxText('Acute pancreatitis', tl.pancreas.pancreatitisDay)}  ·  {dxText('Cholangitis', tl.pancreas.cholangitisDay)}  ·  (▼ diagnosis day)
-    </text>
-    <g font-size="13" fill={C.muted} transform="translate({x0 + 4},{yPanHead})">
-      <line x1="0" x2="26" y1="-4" y2="-4" stroke="#6b7480" /><circle cx="13" cy="-4" r="3" fill="#6b7480" /><text x="32" y="0">lipase</text>
-      <line x1="90" x2="116" y1="-4" y2="-4" stroke="#9aa3ad" /><path d={tri(103, -4, 4)} fill="#fff" stroke="#9aa3ad" /><text x="122" y="0">amylase</text>
-    </g>
-    <text x={x0 - 52} y={yPan + hPan / 2 - 4} text-anchor="end" font-size="13" fill={C.muted}>Pancreatitis / cholangitis</text>
-    <text x={x0 - 52} y={yPan + hPan / 2 + 14} text-anchor="end" font-size="13" fill={C.muted}>(reference, × ULN)</text>
-    <line x1={x0} x2={x1} y1={yPan + hPan} y2={yPan + hPan} stroke={C.muted} />
-    <line x1={x0} x2={x0} y1={yPan} y2={yPan + hPan} stroke={C.muted} />
-    {#each axP.ticks as t}
-      <line x1={x0} x2={x1} y1={yPs(t)} y2={yPs(t)} stroke={t === 1 ? C.uln : C.grid} stroke-width={t === 1 ? 2 : 1} />
-      <text x={x0 - 8} y={yPs(t) + 4} text-anchor="end" font-size="12" fill={C.muted}>{t}</text>
-    {/each}
-    {#if hasPancreasLabs}
-      <g clip-path="url(#plot-clip)">
-        <polyline points={line(amylase, x, yPs)} fill="none" stroke="#9aa3ad" stroke-width="1.3" />
-        {#each amylase as p}<path d={tri(x(p[0]), yPs(p[1]), 4)} fill="#fff" stroke="#9aa3ad" on:mousemove={(e) => show(e, refTip('amylase', p))} on:mouseleave={hide} />{/each}
-        <polyline points={line(lipase, x, yPs)} fill="none" stroke="#6b7480" stroke-width="1.6" />
-        {#each lipase as p}<circle cx={x(p[0])} cy={yPs(p[1])} r="3" fill="#6b7480" on:mousemove={(e) => show(e, refTip('lipase', p))} on:mouseleave={hide} />{/each}
-      </g>
-    {:else}
-      <text x={(x0 + x1) / 2} y={yPan + hPan / 2 + 4} text-anchor="middle" font-size="13" fill={C.muted} stroke="#fff" stroke-width="4" paint-order="stroke">No lipase / amylase results (no data)</text>
-    {/if}
-    {#each dxMarks as m}
-      <path d="M{x(m.day) - 6},{yPan - 2} L{x(m.day) + 6},{yPan - 2} L{x(m.day)},{yPan + 10} Z" fill={C.muted} on:mousemove={(e) => show(e, dxTip(m))} on:mouseleave={hide} />
-    {/each}
-    <VLines {x} {xMin} {xMax} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yPan} y2={yPan + hPan} faded />
-    {#each ticks as t}<text x={x(t)} y={yPan + hPan + 18} text-anchor="middle" font-size="12" fill={C.muted}>{t}</text>{/each}
-  </g>
-
-  <!-- 7. 참고: 간독성 약물 비율 -->
-  <g opacity="0.8">
-    <text x={x1} y={yRatioHead} text-anchor="end" font-size="13" fill={C.muted}>{preText}</text>
-    <g font-size="13" fill={C.muted} transform="translate({x0 + 4},{yRatioHead})">
-      <rect x="0" y="-11" width="20" height="12" fill="#dfe3e8" /><text x="26" y="0">Daily</text>
-      <line x1="70" x2="96" y1="-5" y2="-5" stroke="#6b7480" stroke-width="1.5" /><text x="102" y="0">7-day cumulative</text>
-      <line x1="235" x2="261" y1="-5" y2="-5" stroke={C.muted} stroke-dasharray="1 3" stroke-width="2" /><text x="267" y="0">No co-medication (not computable)</text>
-    </g>
-    <text x={x0 - 52} y={yRatio + hRatio / 2 - 4} text-anchor="end" font-size="13" fill={C.muted}>Hepatotoxic drug ratio</text>
-    <text x={x0 - 52} y={yRatio + hRatio / 2 + 14} text-anchor="end" font-size="13" fill={C.muted}>(reference, paper metric)</text>
-    <line x1={x0} x2={x1} y1={yRatio + hRatio} y2={yRatio + hRatio} stroke={C.muted} />
-    <line x1={x0} x2={x0} y1={yRatio} y2={yRatio + hRatio} stroke={C.muted} />
-    {#each [0, ratioMax / 2, ratioMax] as t}
-      <line x1={x0} x2={x1} y1={yRs(t)} y2={yRs(t)} stroke={C.grid} />
-      <text x={x0 - 8} y={yRs(t) + 4} text-anchor="end" font-size="12" fill={C.muted}>{Math.round(t * 100)}%</text>
-    {/each}
-    <g clip-path="url(#plot-clip)">
-      {#each ratioDays as r}
-        {#if r.ratio != null && r.ratio > 0}
-          <rect x={x(r.day)} y={yRs(r.ratio)} width={Math.max(1, dayW)} height={yRatio + hRatio - yRs(r.ratio)} fill="#dfe3e8"
-                on:mousemove={(e) => show(e, ratioTip(r))} on:mouseleave={hide} />
-        {/if}
-      {/each}
-      {#each gapRuns as g}
-        <line x1={x(g[0])} x2={x(g[1] + 1)} y1={yRatio + hRatio - 3} y2={yRatio + hRatio - 3} stroke={C.muted} stroke-dasharray="1 3" stroke-width="2" />
-      {/each}
-      <path d={cumPath} fill="none" stroke="#6b7480" stroke-width="1.6" />
-    </g>
-    <VLines {x} {xMin} {xMax} onsetDay={tl.onsetDay} endDay={tl.endDay} {died} y1={yRatio} y2={yRatio + hRatio} faded />
-    {#each ticks as t}<text x={x(t)} y={yRatio + hRatio + 18} text-anchor="middle" font-size="12" fill={C.muted}>{t}</text>{/each}
-    <text x={(x0 + x1) / 2} y={yRatio + hRatio + 32} text-anchor="middle" font-size="13" fill={C.muted}>Days from first ICI dose</text>
-  </g>
-
-  <g font-size="12.5" fill={C.muted}>
+  <g font-size="13" fill={C.muted}>
     <text x="14" y={yNote}>Daily ratio = hepatotoxic drugs that day ÷ all co-medications that day. 7-day cumulative = drug-days over the day and the previous 6 days, summed separately</text>
     <text x="14" y={yNote + 18}>for hepatotoxic drugs and for all co-medications, then divided; the value used for assessment is the one up to the day before onset.</text>
     <text x="14" y={yNote + 36}>ICIs are not counted; fluids and nutrition are included in the total. Unknown (grey) drugs are not counted as hepatotoxic, so the ratio may be lower than the true value.</text>
@@ -529,7 +570,9 @@
 
 <style>
   .fig-wrap { position: relative; }
-  .def-host { height: 100%; display: flex; align-items: center; font-size: 14px; color: #1f2933; }
+  .sec-head { cursor: pointer; user-select: none; }
+  .sec-head:hover rect { fill: #e2e8f0; }
+  .def-host { height: 100%; display: flex; align-items: center; font-size: 14px; line-height: 1.4; color: #1f2933; }
   .tooltip {
     position: fixed; z-index: 1000; pointer-events: none;
     max-width: 340px; padding: 8px 11px; border-radius: 6px;

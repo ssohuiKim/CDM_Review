@@ -32,13 +32,13 @@
 </div>
 
 <style>
-  .evidence { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 36px; margin: 18px 12px 8px; font-size: 0.85rem; }
-  h4 { margin: 0 0 6px; font-size: 0.95rem; font-weight: 700; color: #1f2933; }
+  .evidence { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 36px; margin: 18px 12px 8px; font-size: calc(14 * 100cqw / 1300); }
+  h4 { margin: 0 0 6px; font-family: inherit; font-size: calc(15 * 100cqw / 1300); font-weight: 700; color: #1f2933; }
   h4 small { font-weight: 400; color: #6b7480; }
   table { border-collapse: collapse; width: 100%; }
   th { text-align: left; font-weight: 600; color: #1f2933; padding: 2px 14px 2px 0; width: 38%; vertical-align: top; white-space: nowrap; }
   td { padding: 2px 0; color: #323f4b; }
   tr.none td { color: #8a94a0; font-style: italic; }
-  .foot { grid-column: 1 / -1; color: #6b7480; margin: 4px 0 0; font-size: 0.8rem; }
+  .foot { grid-column: 1 / -1; color: #6b7480; margin: 4px 0 0; font-size: calc(13 * 100cqw / 1300); }
   @media (max-width: 1200px) { .evidence { grid-template-columns: 1fr; } }
 </style>

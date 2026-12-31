@@ -10,6 +10,11 @@ function inRanges(ranges, day) {
   return false;
 }
 
+/** 그 날 투여 기록이 있는 약만 고른다. */
+export function givenOn(drugs, day) {
+  return drugs.filter((d) => inRanges(d.ranges, day));
+}
+
 /**
  * 일별 간독성 약 비율과 7일 누적 비율.
  *   일별   = 그날의 간독성 약 수 ÷ 그날의 전체 병용약 수 (수액·영양제는 분모에만 포함). 병용약이 없는 날은 null (계산 불가).

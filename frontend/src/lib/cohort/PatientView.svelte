@@ -15,6 +15,9 @@
 
   let thresholdKey = 'main';
   let fullRange = false;
+  let showAllDrugs = false;
+  let shownId;
+  $: if (patient.study_id !== shownId) { shownId = patient.study_id; showAllDrugs = false; } // 환자를 바꾸면 발생일 약물 보기부터
   let figureHost;
 
   const END = { DEATH: 'Death', DATA_CUTOFF: 'Data cutoff', LAST_VISIT: 'Last visit' };
@@ -130,12 +133,21 @@
     <span class="hint">Drag on a chart to zoom to that period · Ctrl + wheel to zoom · Shift + drag to move</span>
   </div>
   <div class="figure" bind:this={figureHost}>
-    <PatientFigure {tl} {xMin} {xMax} thresholdLabel={THRESHOLDS[thresholdKey].label} on:zoom={(e) => setZoom(e.detail.min, e.detail.max)}>
-      <!-- ALP / total bilirubin 그래프 바로 아래에 놓이는 간독성 약 기준 선택 -->
-      <div slot="definition" class="def">
-        <span class="lbl">Hepatotoxic drug definition (LiverTox)</span>
-        <label><input type="radio" bind:group={thresholdKey} value="main" /> {THRESHOLDS.main.label}</label>
-        <label><input type="radio" bind:group={thresholdKey} value="sensitivity" /> {THRESHOLDS.sensitivity.label} <small>(sensitivity analysis)</small></label>
+    <PatientFigure {tl} {xMin} {xMax} thresholdLabel={THRESHOLDS[thresholdKey].label} {showAllDrugs} on:zoom={(e) => setZoom(e.detail.min, e.detail.max)}>
+      <!-- 병용약 표 바로 위에 놓이는 간독성 약 기준 선택과 약 보기 선택 -->
+      <div slot="definition" class="defs">
+        <div class="def">
+          <span class="lbl">Hepatotoxic drug definition (LiverTox)</span>
+          <label><input type="radio" bind:group={thresholdKey} value="main" /> {THRESHOLDS.main.label}</label>
+          <label><input type="radio" bind:group={thresholdKey} value="sensitivity" /> {THRESHOLDS.sensitivity.label} <small>(sensitivity analysis)</small></label>
+        </div>
+        {#if tl.onsetDay != null}
+          <div class="def">
+            <span class="lbl">Drugs shown</span>
+            <label><input type="radio" bind:group={showAllDrugs} value={false} /> Given on the onset day</label>
+            <label><input type="radio" bind:group={showAllDrugs} value={true} /> All drugs</label>
+          </div>
+        {/if}
       </div>
     </PatientFigure>
   </div>
@@ -144,7 +156,12 @@
 </div>
 
 <style>
+  /* 글자 체계: 그림(SVG)과 같은 글꼴, 제목 15 굵게 / 본문 14 / 보조 13.
+     그림은 폭에 맞춰 늘고 줄기 때문에, 그림 밖의 글자는 --u(그림 좌표 1칸의 화면 크기)로 잡아 같은 크기로 보이게 한다. */
   .view {
+    container-type: inline-size;
+    font-family: Arial, 'Liberation Sans', Helvetica, sans-serif;
+    color: #1f2933;
     --indent: 50px; /* 아바타 폭 + 간격. 정보 줄의 아이콘과 그 아래 범례·기준 줄의 왼쪽 시작점을 맞춘다 */
     min-width: 960px; padding: 8px 12px 24px;
   }
@@ -153,32 +170,32 @@
   .card-head { display: flex; align-items: center; gap: 10px; }
   .avatar { width: 40px; height: 40px; }
   .card-head h3 { margin: 0; font-size: 1.12rem; font-weight: 650; color: #1f2937; }
-  .gender-age { background: #dbeafe; color: #1d4ed8; padding: 2px 6px; border-radius: 10px; font-size: 0.7rem; font-weight: 500; }
+  .gender-age { background: #dbeafe; color: #1d4ed8; padding: 2px 6px; border-radius: 10px; font-size: calc(13 * 100cqw / 1300); font-weight: 500; }
   .info-rows { margin-left: var(--indent); display: flex; flex-direction: column; gap: 2px; }
   .info-row { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
-  .info-item { display: flex; align-items: center; gap: 5px; font-size: 0.9rem; color: #6b7280; }
+  .info-item { display: flex; align-items: center; gap: 5px; color: #6b7280; }
   .info-icon { width: 15px; height: 15px; opacity: 0.8; }
 
   .bar { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 8px 0 8px var(--indent); }
+  .info-rows, .grades, .controls, .zoombar { --u: calc(100cqw / 1300); font-size: calc(14 * var(--u)); }
   .grades { display: flex; gap: 14px; }
-  .g { display: inline-flex; align-items: center; gap: 6px; font-size: 0.9rem; }
+  .g { display: inline-flex; align-items: center; gap: 6px; }
   .g b { width: 18px; height: 14px; display: inline-block; }
-  .controls { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 0.9rem; }
-  .zoombar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 0.85rem; margin: 0 0 4px var(--indent); }
-  .zoombar .lbl { font-weight: 600; margin-right: 2px; }
-  .zbtn { min-width: 28px; height: 26px; padding: 0 8px; border: 1px solid #c5ccd3; border-radius: 4px; background: #fff; color: #1f2933; cursor: pointer; font-size: 0.85rem; line-height: 1; }
+  .controls { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .zoombar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 4px var(--indent); }
+  .zoombar .lbl { font-weight: 700; margin-right: 2px; }
+  .zbtn { min-width: 28px; height: 26px; padding: 0 8px; border: 1px solid #c5ccd3; border-radius: 4px; background: #fff; color: #1f2933; cursor: pointer; font: inherit; line-height: 1; }
   .zbtn:hover:not(:disabled) { background: #eef2f7; }
   .zbtn:disabled { color: #b3bcc6; cursor: default; }
   .zbtn.wide { padding: 0 10px; }
-  .zoombar .range { color: #1d4ed8; font-weight: 600; margin-left: 6px; }
-  .zoombar .hint { color: #6b7480; margin-left: 8px; }
+  .zoombar .range { color: #1d4ed8; font-weight: 700; margin-left: 6px; }
+  .zoombar .hint { font-size: calc(13 * var(--u)); color: #6b7480; margin-left: 8px; }
+  .defs { display: flex; align-items: center; gap: 48px; }
   .def { display: flex; align-items: center; gap: 14px; white-space: nowrap; }
-  .def .lbl { font-weight: 600; }
+  .def .lbl { font-weight: 700; }
   .def label { display: inline-flex; align-items: center; gap: 5px; margin: 0; cursor: pointer; }
-  .def small { color: #6b7480; }
+  .def small { font-size: 13px; color: #6b7480; }
   .def input { margin: 0; }
-  .controls .lbl { font-weight: 600; }
   .controls label { display: inline-flex; align-items: center; gap: 5px; margin: 0; cursor: pointer; }
-  .controls small { color: #6b7480; }
   .figure { background: #fff; }
 </style>

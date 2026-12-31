@@ -12,6 +12,7 @@
 	// RUCAM 마스터 파일(xlsx)로 불러온 환자 자료는 이 브라우저에만 있고, 가운데 그림만 새 그림으로 바뀐다
 	import { cohort, loadCohort } from '$lib/cohort/store.js';
 	import PatientView from '$lib/cohort/PatientView.svelte';
+	import { openTab, closeTab } from '$lib/cohort/tabs.js';
 	import { inferCodeIngredients } from '$lib/cohort/codeProducts.js';
 	import RucamPanel from '$lib/rucam/RucamPanel.svelte';
 	// Literature Assistant 컴포넌트
@@ -29,8 +30,9 @@
 	let isDataLoading = false; // 데이터 로딩 상태 (기본값 false)
 	let patients = [];
 	let selectedPatient = null;
+	let openTabs = []; // 화면에 열어 둔 환자 탭 (RUCAM 마스터 자료에서만 쓴다)
 	let patientData = {};
-	let viewRef;
+	let viewRefs = {}; // 탭마다의 PatientView
 	let livertox = null; // livertox_grades.json (환자와 무관한 공개 자료)
 
 	$: useCohort = $cohort.status === 'ready';
@@ -64,6 +66,10 @@
 			livertox = await res.json();
 			const saved = sessionStorage.getItem("cdm_review_selected_patient");
 			selectedPatient = saved && cohortById.has(saved) ? saved : null;
+			const savedTabs = JSON.parse(sessionStorage.getItem("cdm_review_open_tabs") || "[]");
+			openTabs = savedTabs.filter((id) => cohortById.has(id));
+			if (selectedPatient && !openTabs.includes(selectedPatient)) openTabs = [...openTabs, selectedPatient];
+			tabsRestored = true;
 			isDataLoading = false;
 			return;
 		}
@@ -110,8 +116,21 @@
 		console.log("💾 selectedPatient 저장됨 (sessionStorage):", selectedPatient);
 	}
   
+	// 열어 둔 탭도 새로고침에 남긴다 (복원하기 전에 빈 목록으로 덮어쓰지 않는다)
+	let tabsRestored = false;
+	$: if (tabsRestored) {
+		sessionStorage.setItem("cdm_review_open_tabs", JSON.stringify(openTabs));
+		if (!selectedPatient) sessionStorage.removeItem("cdm_review_selected_patient");
+	}
+
+	function setTabs(state) {
+		openTabs = state.tabs;
+		selectedPatient = state.active;
+	}
+
 	function selectPatient(patientNum) {
-		selectedPatient = patientNum;
+		if (useCohort) setTabs(openTab({ tabs: openTabs }, patientNum));
+		else selectedPatient = patientNum;
 		console.log("Selected Patient:", selectedPatient);
 	}
 
@@ -336,7 +355,7 @@
 			return;
 		}
 		if (useCohort) {
-			try { await viewRef?.exportPng(); } catch (e) { alert(e.message); }
+			try { await viewRefs[selectedPatient]?.exportPng(); } catch (e) { alert(e.message); }
 			return;
 		}
 		showLoading = true;
@@ -518,6 +537,15 @@
 		height: 100%;
 		overflow: auto;
 	}
+	.tabbar { position: sticky; top: 0; left: 0; z-index: 20; display: flex; align-items: flex-end; gap: 12px; padding: 0 8px; background: #eef1f5; border-bottom: 1px solid #d5dbe1; }
+	.tabs { display: flex; gap: 2px; overflow-x: auto; padding-top: 3px; min-width: 0; }
+	.tab { display: flex; align-items: center; flex-shrink: 0; border: 1px solid #d5dbe1; border-bottom: 0; border-radius: 6px 6px 0 0; background: #e2e8f0; color: #4b5563; }
+	.tab.active { background: #fff; color: #1f2933; font-weight: 700; }
+	.tab button { border: 0; background: none; color: inherit; font: inherit; font-size: 0.8rem; line-height: 1.2; cursor: pointer; }
+	.tab-name { padding: 5px 4px 5px 10px; }
+	.tab button.tab-close { display: flex; align-items: center; align-self: stretch; padding: 0 9px 0 5px; }
+	.tab-close svg { display: block; }
+	.tab-close:hover { color: #d23c2d; }
 	/* 기존 canvas-container 스타일 대신 오버랩 컨테이너 사용 */
 	.canvas-container {
 		position: relative;
@@ -748,11 +776,33 @@
 				<!-- 중앙 영역: 스크롤 컨테이너 -->
 				<div class="scroll-container" on:scroll={handleScroll}>
 					{#if useCohort}
-							{#if selectedPatient !== null && cohortById.has(selectedPatient) && livertox}
-								{#key selectedPatient}
-									<PatientView bind:this={viewRef} patient={cohortById.get(selectedPatient)} {livertox} {codeIngredients} />
-								{/key}
-							{:else}
+							{#if openTabs.length}
+								<div class="tabbar">
+									<div class="tabs" role="tablist" aria-label="Open patients">
+										{#each openTabs as id (id)}
+											<div class="tab" class:active={id === selectedPatient}>
+												<button type="button" role="tab" aria-selected={id === selectedPatient} class="tab-name"
+													on:click={() => (selectedPatient = id)}>Patient {id}</button>
+												<button type="button" class="tab-close" title="Close tab" aria-label="Close patient {id}"
+													on:click={() => setTabs(closeTab({ tabs: openTabs, active: selectedPatient }, id))}>
+													<svg width="11" height="11" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+												</button>
+											</div>
+										{/each}
+									</div>
+								</div>
+							{/if}
+							<!-- 열린 탭은 모두 그려 두고 보는 것만 표시한다: 탭을 오가도 접기·확대·약물 보기 상태가 그대로다 -->
+							{#if livertox}
+								{#each openTabs as id (id)}
+									{#if cohortById.has(id)}
+										<div hidden={id !== selectedPatient}>
+											<PatientView bind:this={viewRefs[id]} patient={cohortById.get(id)} {livertox} {codeIngredients} />
+										</div>
+									{/if}
+								{/each}
+							{/if}
+							{#if selectedPatient === null || !cohortById.has(selectedPatient)}
 								<p style="padding: 16px;">Please select a patient to view their data.</p>
 							{/if}
 						{:else if legacyMode}
